@@ -1,6 +1,6 @@
 """Where a support may stand: the polygon reachability sweep.
 
-The original backend, and the one desktop builds use. It is faster and a
+The original backend, and the one desktop builds use. It is exact, so a
 shade less conservative than :mod:`rsupport.avoidance_raster`, which exists
 only because this one cannot run under Emscripten at all — see that module,
 and :mod:`rsupport.avoidance` for which gets picked when.
@@ -71,14 +71,13 @@ class PolygonRegion:
     wrapper exists so that ``resin`` never has to know which one it is holding.
     """
 
-    __slots__ = ("geom",)
+    __slots__ = ("geom", "is_empty")
 
     def __init__(self, geom):
         self.geom = geom
-
-    @property
-    def is_empty(self) -> bool:
-        return self.geom is None or self.geom.is_empty
+        # Asked several times over for every layer of every shaft's descent, so
+        # it is answered once.
+        self.is_empty = geom is None or bool(geom.is_empty)
 
     @property
     def area(self) -> float:
@@ -145,7 +144,7 @@ class PolygonAvoidanceField:
 
     def max_move_at(self, lean_idx: int) -> float:
         """How far a strut may travel sideways per layer at this lean bucket."""
-        return float(self.max_moves[int(np.clip(lean_idx, 0, len(self.max_moves) - 1))])
+        return float(self.max_moves[min(max(int(lean_idx), 0), len(self.max_moves) - 1)])
 
     # -- construction ------------------------------------------------------ #
 
@@ -180,42 +179,52 @@ class PolygonAvoidanceField:
         self._solid = solids
         self._tol = tol
 
-        self._free: list[list] = []
-        for r in self.radii:
-            grow = float(r) + p.xy_clearance
-            free = []
-            for solid in solids:
-                if solid is None or solid.is_empty:
-                    free.append(self.bed)
-                else:
-                    # Grow by the tolerance as well: simplifying can shave a
-                    # corner inward, and the collision area must never end up
-                    # smaller than the real one.
-                    blocked = solid.buffer(grow + tol, quad_segs=8).simplify(tol)
-                    free.append(self.bed.difference(blocked))
-            self._free.append(free)
+        # Built per radius, on first use: a build asks about two or three of
+        # the sampled radii — a shaft, an arm, a link — and growing every layer
+        # for the others was half the cost of the field. See `_free_layers`.
+        self._free_cache: dict[int, list[PolygonRegion]] = {}
 
         # `reach` depends on which lean the search is trying, and most shafts
         # never need anything past the shallow default — so it is built once
         # per (lean, radius) pair, on first use, rather than for every angle
         # the search could in principle reach for. See `_reach_layers`.
-        self._reach_cache: dict[tuple[int, int], list] = {}
+        self._reach_cache: dict[tuple[int, int], list[PolygonRegion]] = {}
 
-    def _reach_layers(self, lean_idx: int, bucket: int) -> list:
+    def _free_layers(self, bucket: int) -> list[PolygonRegion]:
+        cached = self._free_cache.get(bucket)
+        if cached is not None:
+            return cached
+
+        grow = float(self.radii[bucket]) + self.params.xy_clearance
+        free = []
+        for solid in self._solid:
+            if solid is None or solid.is_empty:
+                free.append(PolygonRegion(self.bed))
+            else:
+                # Grow by the tolerance as well: simplifying can shave a
+                # corner inward, and the collision area must never end up
+                # smaller than the real one.
+                blocked = solid.buffer(grow + self._tol, quad_segs=8).simplify(self._tol)
+                free.append(PolygonRegion(self.bed.difference(blocked)))
+
+        self._free_cache[bucket] = free
+        return free
+
+    def _reach_layers(self, lean_idx: int, bucket: int) -> list[PolygonRegion]:
         key = (int(lean_idx), int(bucket))
         cached = self._reach_cache.get(key)
         if cached is not None:
             return cached
 
-        free = self._free[bucket]
+        free = self._free_layers(int(bucket))
         max_move = self.max_move_at(lean_idx)
         reach = [free[0]]
         for i in range(1, self.n_layers):
             # Simplify the grown region, never the intersection: tidying up
             # afterwards can nudge the boundary back outside `free`, and then
             # a position judged reachable would in fact be in the model.
-            grown = reach[-1].buffer(max_move, quad_segs=4).simplify(self._tol)
-            reach.append(free[i].intersection(grown))
+            grown = reach[-1].geom.buffer(max_move, quad_segs=4).simplify(self._tol)
+            reach.append(PolygonRegion(free[i].geom.intersection(grown)))
 
         self._reach_cache[key] = reach
         return reach
@@ -232,14 +241,18 @@ class PolygonAvoidanceField:
         return min(idx, len(self.radii) - 1)
 
     def layer_of(self, z: float) -> int:
-        return int(np.clip(round(float(z) / self.pitch), 0, self.n_layers - 1))
+        return self._layer(round(float(z) / self.pitch))
+
+    def _layer(self, layer: int) -> int:
+        """Clamp to the layers there are. Plain ints: `np.clip` on a scalar
+        costs more than everything else a lookup does."""
+        return min(max(int(layer), 0), self.n_layers - 1)
 
     def free(self, bucket: int, layer: int) -> "PolygonRegion":
-        return PolygonRegion(self._free[bucket][int(np.clip(layer, 0, self.n_layers - 1))])
+        return self._free_layers(int(bucket))[self._layer(layer)]
 
     def reach(self, bucket: int, layer: int, lean_idx: int = 0) -> "PolygonRegion":
-        layers = self._reach_layers(lean_idx, bucket)
-        return PolygonRegion(layers[int(np.clip(layer, 0, self.n_layers - 1))])
+        return self._reach_layers(lean_idx, bucket)[self._layer(layer)]
 
     def standable(
         self, bucket: int, layer: int, to_plate: bool, lean_idx: int = 0
@@ -257,7 +270,7 @@ class PolygonAvoidanceField:
         ``max_strut_diameter``, and a foot is several times fatter), so this
         measures the real distance to the model and takes the clearance off it.
         """
-        solid = self._solid[int(np.clip(layer, 0, self.n_layers - 1))]
+        solid = self._solid[self._layer(layer)]
         if solid is None or solid.is_empty:
             return float("inf")
         gap = float(solid.distance(shapely.Point(float(xy[0]), float(xy[1]))))

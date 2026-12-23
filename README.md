@@ -124,8 +124,8 @@ What that means in practice:
 - **First load pulls ~35 MB** of Python runtime from the jsDelivr CDN, then
   caches it. That wait happens once; the page tells you what it is doing while
   it waits. Afterwards it starts in a couple of seconds.
-- **It is slower than the desktop app** — a few seconds per build against well
-  under one, because it is running an interpreter inside your browser.
+- **It is slower than the desktop app** — typically a second or two per build against
+  well under one, because it is running an interpreter inside your browser.
 
 Two honest caveats:
 

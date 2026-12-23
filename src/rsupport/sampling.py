@@ -129,8 +129,8 @@ def _bed_faces(mesh, params: SupportParams) -> np.ndarray:
     ``lift_height`` the model floats, and then its underside is genuinely
     printing into air and wants supporting like any other 90 degree overhang.
     """
-    tri_z = np.asarray(mesh.triangles, dtype=np.float64)[:, :, 2]
-    return tri_z.max(axis=1) <= PLATE_Z + params.layer_height * BED_LAYERS
+    a, b, c = np.asarray(mesh.triangles, dtype=np.float64)[:, :, 2].T
+    return np.maximum(np.maximum(a, b), c) <= PLATE_Z + params.layer_height * BED_LAYERS
 
 
 def _supportable(points: np.ndarray, mesh, params: SupportParams, ray: DownRay) -> np.ndarray:
@@ -241,31 +241,44 @@ def _guarantee_component_coverage(
         edges = np.zeros((0, 2), dtype=np.intp)
     groups = trimesh.graph.connected_components(edges, nodes=idx, min_len=1)
 
-    n_faces = len(mesh.faces)
-    extra_pts: list[np.ndarray] = []
-    extra_faces: list[np.ndarray] = []
+    picked: list[np.ndarray] = []
+    lengths: list[np.ndarray] = []
     for gi, group in enumerate(groups):
         group = np.asarray(group, dtype=np.intp)
         comp_area = float(areas[group].sum())
         expected = count * comp_area / total
         if expected >= GUARANTEE_MIN_SAMPLES:
             continue
-        comp_weight = np.zeros(n_faces, dtype=np.float64)
-        comp_weight[group] = areas[group]
-        pts, faces = trimesh.sample.sample_surface(
-            mesh,
-            GUARANTEE_MIN_SAMPLES,
-            face_weight=comp_weight,
-            # Derived, not reused: a shared seed would draw the exact same
-            # relative barycentric offsets in every component.
-            seed=(seed * 2_654_435_761 + gi + 1) & 0x7FFFFFFF,
-        )
-        extra_pts.append(np.asarray(pts, dtype=np.float64))
-        extra_faces.append(np.asarray(faces, dtype=np.intp))
+        if comp_area <= 0.0:
+            continue  # nothing but degenerate slivers: no surface to land on
+        # The same draw `trimesh.sample.sample_surface` makes, number for
+        # number, but over the component's own faces instead of the whole
+        # mesh. That call re-derives edge vectors for every face of the model
+        # each time, and a real sculpt has hundreds of these components: on
+        # the Templar it was 542 passes over 45k faces to place four points
+        # apiece, and most of the time stage 2 took.
+        members = np.sort(group)
+        cumulative = np.cumsum(areas[members])
+        # Derived, not reused: a shared seed would draw the exact same
+        # relative barycentric offsets in every component.
+        rng = np.random.default_rng((seed * 2_654_435_761 + gi + 1) & 0x7FFFFFFF)
+        pick = rng.random(GUARANTEE_MIN_SAMPLES) * cumulative[-1]
+        picked.append(members[np.searchsorted(cumulative, pick)])
+        lengths.append(rng.random((GUARANTEE_MIN_SAMPLES, 2, 1)))
 
-    if not extra_pts:
+    if not picked:
         return empty
-    return np.vstack(extra_pts), np.concatenate(extra_faces)
+
+    faces = np.concatenate(picked)
+    span = np.concatenate(lengths)
+    # Two 0-1 draws cover the parallelogram; fold the far half back over the
+    # diagonal so every sample lands inside its triangle.
+    span[span.sum(axis=1).reshape(-1) > 1.0] -= 1.0
+    span = np.abs(span)
+    corners = np.asarray(mesh.vertices, dtype=np.float64)[np.asarray(mesh.faces)[faces]]
+    origin = corners[:, 0]
+    points = ((corners[:, 1:] - origin[:, None, :]) * span).sum(axis=1) + origin
+    return points, faces.astype(np.intp)
 
 
 def sample_overhang_candidates(

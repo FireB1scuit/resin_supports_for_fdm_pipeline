@@ -45,7 +45,7 @@ Raster, not polygons
 
 The sets above are held as **boolean masks on a fixed XY lattice**, not as
 shapely polygons. :mod:`rsupport.avoidance_polygon` does it the other way and is
-still the default everywhere it can run — it is faster, and a shade less
+still the default everywhere it can run — it is exact, so a shade less
 conservative. This module exists for the one place it cannot run: a browser.
 
 That backend's per-layer, per-radius chain of ``buffer`` → ``difference`` →
@@ -69,9 +69,8 @@ per layer:
   ``dist`` rather than an exact point-to-polygon distance query.
 
 Slicing and polygonisation are untouched: :func:`rsupport.overhang.slice_polygons`
-is proven and was never part of the fragile chain. GEOS is still used, but only
-for ``contains_xy`` — point-in-polygon location, not overlay — which is the
-robust half of the library.
+is proven and was never part of the fragile chain. Nothing in here calls GEOS
+at all: the sections are filled onto the lattice by scanline (``_fill``).
 
 **Every quantisation here rounds toward refusing a position, never toward
 allowing one.** The solid is over-marked by a cell, distances are measured from
@@ -89,7 +88,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import shapely
 from scipy import ndimage
 from shapely.geometry import box
 
@@ -132,7 +130,7 @@ _SLACK_RATIO = 0.55
 class _Lattice:
     """The fixed XY grid every layer's mask is sampled on."""
 
-    __slots__ = ("cell", "origin", "nx", "ny", "_xs", "_ys")
+    __slots__ = ("cell", "origin", "nx", "ny", "_x0", "_y0")
 
     def __init__(self, lo_xy, hi_xy, cell: float):
         self.cell = float(cell)
@@ -140,16 +138,11 @@ class _Lattice:
         span = np.maximum(np.asarray(hi_xy, dtype=np.float64) - self.origin, self.cell)
         self.nx = int(math.ceil(span[0] / self.cell)) + 1
         self.ny = int(math.ceil(span[1] / self.cell)) + 1
-        self._xs = self.origin[0] + np.arange(self.nx, dtype=np.float64) * self.cell
-        self._ys = self.origin[1] + np.arange(self.ny, dtype=np.float64) * self.cell
+        self._x0, self._y0 = float(self.origin[0]), float(self.origin[1])
 
     @property
     def shape(self) -> tuple[int, int]:
         return (self.ny, self.nx)
-
-    def centres(self, sl_y=slice(None), sl_x=slice(None)):
-        """Cell-centre coordinates over a window, as (X, Y) meshes."""
-        return np.meshgrid(self._xs[sl_x], self._ys[sl_y], indexing="xy")
 
     def index(self, x, y):
         """Nearest cell index for each coordinate, plus an in-bounds mask."""
@@ -159,6 +152,19 @@ class _Lattice:
         iy = np.rint((y - self.origin[1]) / self.cell).astype(np.intp)
         inside = (ix >= 0) & (ix < self.nx) & (iy >= 0) & (iy < self.ny)
         return np.clip(ix, 0, self.nx - 1), np.clip(iy, 0, self.ny - 1), inside
+
+    def at(self, x: float, y: float) -> tuple[int, int] | None:
+        """:meth:`index` for one position, or None if it is off the lattice.
+
+        A descent asks this once per layer per shaft, and building arrays to
+        ask about a single point costs many times what the answer does.
+        """
+        # Python's `round` breaks ties to even, exactly as `np.rint` does.
+        ix = round((x - self._x0) / self.cell)
+        iy = round((y - self._y0) / self.cell)
+        if 0 <= ix < self.nx and 0 <= iy < self.ny:
+            return ix, iy
+        return None
 
     def window(self, bounds):
         """Index slices covering a (minx, miny, maxx, maxy) box, clipped.
@@ -182,6 +188,32 @@ class _Lattice:
         )
 
 
+def _grow(mask: np.ndarray, radius: float) -> np.ndarray:
+    """Every cell within ``radius`` cells of a set one, Euclidean and exact.
+
+    The same set as ``distance_transform_edt(~mask) <= radius`` — the squared
+    offsets are integers, so there is no rounding for the two to disagree over —
+    without measuring a distance for every cell of the grid to learn it. The
+    disc is a stack of rows, each a horizontal smear of the mask, and the rows
+    only widen towards the middle, so one smear is widened as it goes and OR'd
+    in at each height.
+    """
+    out = np.zeros_like(mask)
+    smear = mask.copy()
+    width = 0
+    for dy in range(int(radius), -1, -1):
+        while math.sqrt((width + 1) ** 2 + dy * dy) <= radius:
+            width += 1
+            smear[:, width:] |= mask[:, :-width]
+            smear[:, :-width] |= mask[:, width:]
+        if dy:
+            out[dy:] |= smear[:-dy]
+            out[:-dy] |= smear[dy:]
+        else:
+            out |= smear
+    return out
+
+
 class RasterRegion:
     """A standable set on one layer: a boolean mask plus the lattice under it.
 
@@ -191,12 +223,11 @@ class RasterRegion:
     always set, and a nearest-point query therefore always has an answer.
     """
 
-    __slots__ = ("mask", "lattice", "_indices")
+    __slots__ = ("mask", "lattice")
 
     def __init__(self, mask: np.ndarray, lattice: _Lattice):
         self.mask = mask
         self.lattice = lattice
-        self._indices = None
 
     @property
     def is_empty(self) -> bool:
@@ -220,22 +251,37 @@ class RasterRegion:
         return np.where(inside, self.mask[iy, ix], True)
 
     def contains(self, xy) -> bool:
-        return bool(self.contains_xy(float(xy[0]), float(xy[1]))[0])
+        at = self.lattice.at(float(xy[0]), float(xy[1]))
+        return True if at is None else bool(self.mask[at[1], at[0]])
 
     def nearest(self, xy) -> np.ndarray:
         """Closest standable position to `xy`, or `xy` itself if already so."""
         xy = np.asarray(xy, dtype=np.float64)
-        ix, iy, inside = self.lattice.index(xy[0], xy[1])
-        if not bool(inside[0]) or bool(self.mask[iy[0], ix[0]]):
+        at = self.lattice.at(float(xy[0]), float(xy[1]))
+        if at is None or self.mask[at[1], at[0]]:
             return xy
-        if self._indices is None:
-            # The feature transform is only ever paid for on a layer where a
-            # strut actually had to dodge, which is the rare case.
-            self._indices = ndimage.distance_transform_edt(
-                ~self.mask, return_distances=False, return_indices=True
-            )
-        fy, fx = self._indices
-        return self.lattice.position(int(fx[iy[0], ix[0]]), int(fy[iy[0], ix[0]]))
+        # Look close by first and widen only if that comes up empty. A strut
+        # dodges by a fraction of a millimetre, so the answer is nearly always
+        # a few cells away, and a feature transform of the whole grid to find
+        # it was most of what routing cost.
+        cx, cy = at
+        ny, nx = self.mask.shape
+        half = 16
+        while True:
+            y0, x0 = max(cy - half, 0), max(cx - half, 0)
+            near = self.mask[y0 : cy + half + 1, x0 : cx + half + 1]
+            whole = near.shape == (ny, nx)
+            if whole or near.any():
+                fy, fx = ndimage.distance_transform_edt(
+                    ~near, return_distances=False, return_indices=True
+                )[:, cy - y0, cx - x0]
+                fy, fx = int(fy) + y0, int(fx) + x0
+                # Anything the window left out is further than `half` away, so
+                # a hit inside that is the nearest there is; one out in the
+                # window's corners might not be.
+                if whole or (fy - cy) ** 2 + (fx - cx) ** 2 <= half * half:
+                    return self.lattice.position(fx, fy)
+            half *= 4
 
 
 class RasterAvoidanceField:
@@ -299,11 +345,15 @@ class RasterAvoidanceField:
         ) + self._slack
 
         self._reach_cache: dict[tuple[int, int], np.ndarray] = {}
+        # One region per (radius, layer) asked about. Every strut in the
+        # scaffold is tested against the same two or three radii, so the same
+        # layers come up over and over.
+        self._free_cache: dict[tuple[int, int], RasterRegion] = {}
         self._build(mesh)
 
     def max_move_at(self, lean_idx: int) -> float:
         """How far a strut may travel sideways per layer at this lean bucket."""
-        return float(self.max_moves[int(np.clip(lean_idx, 0, len(self.max_moves) - 1))])
+        return float(self.max_moves[min(max(int(lean_idx), 0), len(self.max_moves) - 1)])
 
     # -- construction ------------------------------------------------------ #
 
@@ -390,25 +440,70 @@ class RasterAvoidanceField:
             win = lat.window(poly.bounds)
             if win is None:
                 continue
-            sy, sx = win
-            gx, gy = lat.centres(sy, sx)
-            hit = shapely.contains_xy(poly, gx.ravel(), gy.ravel())
-            if hit.any():
-                solid[sy, sx] |= hit.reshape(gx.shape)
-                hit_any = True
-            hit_any |= self._mark_outline(poly, solid)
+            rings = [
+                np.asarray(r.coords, dtype=np.float64) for r in (poly.exterior, *poly.interiors)
+            ]
+            hit_any |= self._fill(rings, solid, win)
+            hit_any |= self._mark_outline(rings, solid)
         return solid if hit_any else None
 
-    def _mark_outline(self, poly, solid: np.ndarray) -> bool:
-        """Stamp every cell the polygon's rings pass through.
+    def _fill(self, rings: list[np.ndarray], solid: np.ndarray, window) -> bool:
+        """Mark every cell whose centre is inside, by scanline parity.
+
+        Going along a row of the lattice, each edge crossed flips inside to
+        outside; so drop a flip in the first cell past each crossing and run a
+        parity along the row. Holes need nothing special — their edges flip it
+        back. This replaces a point-in-polygon query per cell, which was half
+        of what the field cost in a browser.
+
+        Which side of the line a centre lying *exactly on* an edge falls does
+        not matter: :meth:`_mark_outline` marks that cell either way.
+        """
+        lat = self._lattice
+        sy, sx = window
+        height, width = sy.stop - sy.start, sx.stop - sx.start
+
+        a = np.concatenate([ring[:-1] for ring in rings])
+        b = np.concatenate([ring[1:] for ring in rings])
+        # The last row at or below each end. An edge crosses the rows after its
+        # lower end up to its upper one, and because that is settled per
+        # *vertex*, two edges meeting at one can never both claim a row there
+        # or both miss it, however the arithmetic rounds.
+        row_a = np.floor((a[:, 1] - lat._y0) / lat.cell).astype(np.intp)
+        row_b = np.floor((b[:, 1] - lat._y0) / lat.cell).astype(np.intp)
+        low = np.minimum(row_a, row_b)
+        counts = np.abs(row_b - row_a)
+        total = int(counts.sum())
+        if total == 0:
+            return False
+
+        edge = np.repeat(np.arange(len(a), dtype=np.intp), counts)
+        step = np.arange(total, dtype=np.intp) - np.repeat(np.cumsum(counts) - counts, counts)
+        row = low[edge] + 1 + step
+        t = (lat._y0 + row * lat.cell - a[edge, 1]) / (b[edge, 1] - a[edge, 1])
+        x = a[edge, 0] + t * (b[edge, 0] - a[edge, 0])
+        col = np.floor((x - lat._x0) / lat.cell).astype(np.intp) + 1
+
+        row -= sy.start
+        keep = (row >= 0) & (row < height)
+        # One spare column takes the flips that land past the window's end.
+        col = np.clip(col[keep] - sx.start, 0, width)
+        flips = np.bincount(row[keep] * (width + 1) + col, minlength=height * (width + 1))
+        inside = np.bitwise_xor.accumulate(
+            (flips & 1).astype(bool).reshape(height, width + 1), axis=1
+        )[:, :width]
+        solid[window] |= inside
+        return bool(inside.any())
+
+    def _mark_outline(self, rings: list[np.ndarray], solid: np.ndarray) -> bool:
+        """Stamp every cell a polygon's rings pass through.
 
         The rings are walked at half-cell steps, which is fine enough that
         consecutive samples cannot skip a cell.
         """
         lat = self._lattice
         marked = False
-        for ring in (poly.exterior, *poly.interiors):
-            xy = np.asarray(ring.coords, dtype=np.float64)
+        for xy in rings:
             if len(xy) < 2:
                 continue
             seg = xy[1:] - xy[:-1]
@@ -455,15 +550,27 @@ class RasterAvoidanceField:
         # (which would claim more lean than a strut has) nor padded down.
         span_cells = self.max_move_at(lean_idx) / self._lattice.cell
 
-        reach = np.empty_like(free)
-        reach[0] = free[0]
+        pad = int(span_cells)
+
+        # Starts as `free`, and each layer loses whatever the one below cannot
+        # hand up. Ground that was reachable a layer down stays reachable, so
+        # the only cells in question are the ones that were not — the shadow
+        # of whatever the model has going on below — and on most layers that
+        # is a small patch or nothing at all.
+        reach = free
         for i in range(1, self.n_layers):
             prev = reach[i - 1]
-            if not prev.any():
-                reach[i] = False
+            doubtful = reach[i] & ~prev
+            rows = np.flatnonzero(doubtful.any(axis=1))
+            if not len(rows):
                 continue
-            grown = ndimage.distance_transform_edt(~prev) <= span_cells
-            reach[i] = free[i] & grown
+            cols = np.flatnonzero(doubtful.any(axis=0))
+            y0, x0 = max(int(rows[0]) - pad, 0), max(int(cols[0]) - pad, 0)
+            window = np.s_[y0 : int(rows[-1]) + pad + 1, x0 : int(cols[-1]) + pad + 1]
+            # Padded by the reach of the disc, so every cell that could vouch
+            # for a doubtful one is in the window with it.
+            grown = _grow(prev[window], span_cells)
+            reach[i][window] &= grown | ~doubtful[window]
 
         self._reach_cache[key] = reach
         return reach
@@ -480,14 +587,23 @@ class RasterAvoidanceField:
         return min(idx, len(self.radii) - 1)
 
     def layer_of(self, z: float) -> int:
-        return int(np.clip(round(float(z) / self.pitch), 0, self.n_layers - 1))
+        return self._layer(round(float(z) / self.pitch))
+
+    def _layer(self, layer: int) -> int:
+        """Clamp to the layers there are. Plain ints: `np.clip` on a scalar
+        costs more than everything else a lookup does."""
+        return min(max(int(layer), 0), self.n_layers - 1)
 
     def free(self, bucket: int, layer: int) -> RasterRegion:
-        layer = int(np.clip(layer, 0, self.n_layers - 1))
-        return RasterRegion(self._dist[layer] >= self._need(bucket), self._lattice)
+        key = (int(bucket), self._layer(layer))
+        region = self._free_cache.get(key)
+        if region is None:
+            region = RasterRegion(self._dist[key[1]] >= self._need(bucket), self._lattice)
+            self._free_cache[key] = region
+        return region
 
     def reach(self, bucket: int, layer: int, lean_idx: int = 0) -> RasterRegion:
-        layer = int(np.clip(layer, 0, self.n_layers - 1))
+        layer = self._layer(layer)
         return RasterRegion(self._reach_stack(bucket, lean_idx)[layer], self._lattice)
 
     def standable(
@@ -507,11 +623,10 @@ class RasterAvoidanceField:
         reads the distance to the model off the layer's transform and takes the
         clearance off it.
         """
-        layer = int(np.clip(layer, 0, self.n_layers - 1))
-        ix, iy, inside = self._lattice.index(float(xy[0]), float(xy[1]))
-        if not bool(inside[0]):
+        at = self._lattice.at(float(xy[0]), float(xy[1]))
+        if at is None:
             return float("inf")
-        gap = float(self._dist[layer, iy[0], ix[0]])
+        gap = float(self._dist[self._layer(layer), at[1], at[0]])
         if not math.isfinite(gap):
             return float("inf")
         return max(0.0, gap - self.params.xy_clearance - self._slack)

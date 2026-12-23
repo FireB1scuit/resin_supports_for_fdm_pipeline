@@ -207,3 +207,20 @@ def test_a_link_that_moved_stops_the_build(tmp_path):
     )
     with pytest.raises(SystemExit, match="expected exactly once"):
         stamp_asset_links(out, "deadbeef1234")
+
+
+def test_the_worker_hands_an_upload_over_in_one_copy(bundle):
+    """A bare Uint8Array reaches Python as a proxy, and `bytes()` of a proxy
+    crosses the language boundary once per *byte*: five seconds for a 36 MB STL.
+    It works perfectly and is only slow, so nothing else would notice."""
+    worker = (bundle / "worker.js").read_text(encoding="utf-8")
+    assert "pyodide.toPy(new Uint8Array(data))" in worker
+
+
+def test_the_viewer_sizes_itself_in_css_pixels(bundle):
+    """`canvas.width` is in device pixels. Comparing it with the CSS size never
+    matches on a scaled display, and the drawing buffer was then reallocated on
+    every frame."""
+    app = (bundle / "app.js").read_text(encoding="utf-8")
+    resize = app[app.index("function resize()") : app.index("function wake()")]
+    assert "canvas.width" not in resize
