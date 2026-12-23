@@ -35,6 +35,7 @@ import trimesh
 
 from .. import export as export_mod
 from .. import mesh_io, presets
+from ..raycast import DownRay
 from ..types import SupportParams, SupportPoint
 
 #: Sessions are dropped oldest-first past this, so a long-running server does
@@ -75,6 +76,23 @@ class Session:
     supports: trimesh.Trimesh | None = None
     warnings: list[str] = field(default_factory=list)
     touched: float = field(default_factory=time.time)
+    #: The raycast grid over `oriented`, and the very mesh it was built over.
+    #: Kept as a pair so it cannot outlive the pose it describes: everything
+    #: that moves the model replaces `oriented`, and :func:`ray_for` checks.
+    ray: tuple[trimesh.Trimesh, DownRay] | None = None
+
+
+def ray_for(session: Session) -> DownRay:
+    """The raycast grid for the session's current pose, built at most once.
+
+    Both stages need one, and stage 3 is re-run on every tweak of a dial that
+    does not move the model, so without this the same grid is rebuilt over the
+    same mesh on every press of the button.
+    """
+    mesh = session.oriented
+    if session.ray is None or session.ray[0] is not mesh:
+        session.ray = (mesh, DownRay(mesh))
+    return session.ray[1]
 
 
 class SessionStore:
@@ -395,7 +413,9 @@ def run_points(session: Session, **patch: Any) -> dict:
         raise StageError(409, "orient the model first")
 
     t0 = time.perf_counter()
-    session.points = sampling.place_points(session.oriented, session.params)
+    session.points = sampling.place_points(
+        session.oriented, session.params, ray=ray_for(session)
+    )
     session.supports = None
     lo, hi = session.oriented.bounds
     return {
@@ -455,7 +475,9 @@ def run_supports(session: Session, points: list[dict] | None = None, **patch: An
         session.points = [SupportPoint.from_dict(d) for d in points]
 
     t0 = time.perf_counter()
-    build = supports_mod.build_supports(session.oriented, session.points, session.params)
+    build = supports_mod.build_supports(
+        session.oriented, session.points, session.params, ray=ray_for(session)
+    )
     session.supports = build.mesh
     session.warnings = list(build.warnings)
     if stale := unknown_overrides(overrides):

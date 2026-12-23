@@ -187,7 +187,8 @@ If a push to `main` is ever attempted, stop and open a PR instead.
     C++ exception into an unwind that `except BaseException` does not catch and the
     interpreter does not survive. Removing `simplify` does not help; nor does
     `shapely.set_precision`. Both were tried.
-  - The raster field is **slower**, and the lattice rounds toward *refusing* a position
+  - The raster field is **quantised** (and still a little slower on most scenes; the
+    measured table is in `avoidance.py`), and the lattice rounds toward *refusing* a position
     rather than allowing one, which is what keeps the self-printability invariant intact
     (violations are 0 under both). It is not reliably the one that drops more, though:
     on the current sample it goes both ways per preset — 3 against 2 on `mini_0.2`, 8
@@ -271,6 +272,19 @@ If a push to `main` is ever attempted, stop and open a PR instead.
   and the printable limit have no slider — so the name rides on
   `state.pendingPreset` until the next stage-2 call spends it. Dropping that is
   how a preset silently only half-applies.
+- **The fast paths are exact, and that is the condition they exist on.** The slicer
+  (`overhang._slice_segments`), the lattice dilation, nearest-cell search and scanline
+  fill (`avoidance_raster._grow`, `RasterRegion.nearest`, `_fill`), the winding repair
+  (`mesh_io._fix_winding`) and the per-component sampler each replaced a simple library
+  call that was too slow. `tests/test_fast_paths.py` holds each one to the call it
+  replaced, exactly. If one fails, fix the fast path; never loosen the comparison.
+  Judge speed in the browser build, not on the desktop: a per-item Python loop costs
+  several times more under Pyodide, and that is where people wait.
+- **The viewer draws when something changes, not sixty times a second.** `wake()` in
+  `app.js` keeps it drawing for a moment; any input event calls it, and so do the
+  functions that change the scene. A heartbeat catches whatever forgets, so a missing
+  `wake()` shows up as a half-second lag rather than a frozen picture: add the call,
+  do not go back to a free-running loop.
 - **A run can be stopped, and the button that starts it is the button that stops
   it.** The token in `app.js` (`active.stop` + an `AbortController`) is checked
   between stages *and* aborts the request in flight, and both halves are needed:
@@ -309,7 +323,7 @@ If a push to `main` is ever attempted, stop and open a PR instead.
     not merely that each works. It also pins the error paths, because a browser build has
     no fastapi to turn a `raise` into a response — an uncaught exception kills the worker,
     so `Router.route` must return a status for every expected failure.
-  - The hosted build runs the **raster** collision backend, so it places slightly fewer
+  - The hosted build runs the **raster** collision backend, so it can place a few more or fewer
     supports on a dense preset than the desktop does. That is a real difference in output;
     see the avoidance rule above.
 - **`scripts/build_web.py` is not a frontend build step.** No bundler, no transpiler, no
@@ -350,7 +364,7 @@ src/rsupport/
   overhang.py  overhang faces + per-layer island detection
   sampling.py  support point placement
   avoidance.py picks the collision backend; re-exports AvoidanceField/strut_lean
-  avoidance_polygon.py  shapely reachability sweep — the default, and faster
+  avoidance_polygon.py  shapely reachability sweep — the default, and exact
   avoidance_raster.py   lattice reachability sweep — browser-only, see below
   supports.py  ring/profile primitives + build_supports, the stage-3 entry point
   resin.py     the scaffold itself — shafts, arms, tips, cross-links

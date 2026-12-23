@@ -35,19 +35,22 @@ let route = null;
 const status = (phase, detail = '') => self.postMessage({ type: 'status', phase, detail });
 
 async function boot() {
-  status('runtime', 'downloading the Python runtime');
+  status('runtime', 'downloading Python, numpy, scipy, shapely');
+  // Our own source is asked for now and awaited later, and the packages are
+  // named to loadPyodide rather than loaded after it returns: both are there so
+  // the downloads overlap the runtime's own start-up instead of queueing
+  // behind it.
+  const source = fetch(new URL('./rsupport_src.zip', import.meta.url))
+    .then((res) => res.arrayBuffer());
+  source.catch(() => {});   // reported where it is awaited, not as unhandled
   const { loadPyodide } = await import(`${PYODIDE_BASE}pyodide.mjs`);
-  pyodide = await loadPyodide({ indexURL: PYODIDE_BASE });
-
-  status('packages', 'numpy, scipy, shapely');
-  await pyodide.loadPackage(PACKAGES);
+  pyodide = await loadPyodide({ indexURL: PYODIDE_BASE, packages: PACKAGES });
 
   status('packages', 'trimesh');
   await pyodide.pyimport('micropip').install('trimesh');
 
   status('source', 'unpacking rsupport');
-  const zip = await (await fetch(new URL('./rsupport_src.zip', import.meta.url))).arrayBuffer();
-  await pyodide.unpackArchive(zip, 'zip', { extractDir: '/rsupport_pkg' });
+  await pyodide.unpackArchive(await source, 'zip', { extractDir: '/rsupport_pkg' });
 
   status('source', 'importing');
   pyodide.runPython(`
@@ -81,7 +84,11 @@ self.addEventListener('message', async (ev) => {
     // on the way in, and the payloads here are small.
     const res = route.callKwargs(method, path, {
       body: body === null ? undefined : pyodide.toPy(body),
-      data: data ? new Uint8Array(data) : undefined,
+      // Converted, not just passed. A bare Uint8Array reaches Python as a proxy,
+      // and `bytes(proxy)` there walks it one element at a time across the
+      // language boundary — five seconds for a 36 MB STL, most of its upload.
+      // toPy copies it in one go and hands over a memoryview.
+      data: data ? pyodide.toPy(new Uint8Array(data)) : undefined,
       filename: filename ?? undefined,
     });
 

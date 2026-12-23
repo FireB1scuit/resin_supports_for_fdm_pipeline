@@ -229,19 +229,56 @@ const MAT = {
 
 const show = { model: true, supports: true, points: false, wire: false, overhang: false };
 
+/** Follow the canvas's CSS size. True when it actually moved.
+ *
+ *  Compared against what the renderer was last told, never against
+ *  `canvas.width`: that one is in device pixels, so on any display scaled away
+ *  from 100% the two never match and the whole drawing buffer gets thrown away
+ *  and reallocated on every single frame. */
+const drawn = new THREE.Vector2(-1, -1);
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
-  if (canvas.width !== w || canvas.height !== h) {
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-  }
+  if (drawn.x === w && drawn.y === h) return false;
+  drawn.set(w, h);
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  return true;
 }
+
+//
+// A frame is drawn when something could have changed, not sixty times a second
+// regardless. A plate of dense sculpts is millions of triangles, and redrawing
+// them all behind an unattended tab takes the machine away from the build that
+// is running next to it.
+//
+// "Could have" is deliberately generous, because a missed redraw looks like a
+// broken control and an unneeded one costs a frame. Any input anywhere on the
+// page keeps it drawing for a moment, so nothing that happens *in response to*
+// one needs to say so; the camera says for itself when it is still gliding; and
+// what arrives later, off a request, calls `wake`. The slow heartbeat is behind
+// all of that, so the worst a forgotten `wake` can do is show up late.
+//
+const AWAKE_MS = 400;
+const HEARTBEAT_MS = 500;
+let awakeUntil = 0;
+let lastDraw = -Infinity;
+
+function wake() { awakeUntil = performance.now() + AWAKE_MS; }
+
+for (const ev of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup',
+                  'input', 'change', 'click', 'focus']) {
+  addEventListener(ev, wake, { capture: true, passive: true });
+}
+
 function tick() {
-  resize();
-  controls.update();
-  renderer.render(scene, camera);
   requestAnimationFrame(tick);
+  const now = performance.now();
+  const resized = resize();
+  const moved = controls.update();
+  if (!resized && !moved && now > awakeUntil && now - lastDraw < HEARTBEAT_MS) return;
+  lastDraw = now;
+  renderer.render(scene, camera);
 }
 tick();
 
@@ -283,6 +320,7 @@ function setWorking(msg) {
  *  the generate button, and leaves the viewport alone. Dimming the stage on
  *  every rebuild read as a flicker and hid the answer. */
 function busy(on, heavy = false) {
+  wake();
   state.busy = on;
   $('prog').classList.toggle('on', on);
   $('busy').classList.toggle('on', on && heavy);
@@ -367,6 +405,7 @@ function fitPlate(m) {
  *  and no view of it to lose. */
 function frameModel(m) {
   if (!m?.modelMesh) return;
+  wake();
   const box = new THREE.Box3().setFromObject(m.modelMesh);
   const center = box.getCenter(new THREE.Vector3());
   const r = Math.max(box.getSize(new THREE.Vector3()).length(), 10);
@@ -450,6 +489,7 @@ function rebuildMarkers(m) {
  *  That distinction stays exactly as it was — it just now applies to a
  *  scaffold that is on screen rather than one that was hidden. */
 function applyVisibility() {
+  wake();
   for (const m of state.models.values()) {
     const isActive = m.sid === state.activeSid;
     if (m.modelMesh) {
@@ -920,6 +960,7 @@ function setGizmoHover(axis) {
  *  time the active model or the mode itself changes, since none of those
  *  reliably fire the other two. */
 function refreshGizmo() {
+  wake();
   const m = active();
   if (gizmoMode === 'rotate' && m?.modelMesh) buildGizmo(m); else disposeGizmo();
   $('gizmoPanel').hidden = !(gizmoMode === 'rotate' && m);

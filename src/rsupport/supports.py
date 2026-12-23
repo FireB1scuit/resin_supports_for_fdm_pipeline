@@ -64,6 +64,7 @@ because ``m`` is bounded per segment exactly as it is for a straight lean.
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import numpy as np
 import trimesh
@@ -119,16 +120,37 @@ def mesh_rings(
     if m < 2:
         return trimesh.Trimesh()
 
+    circle = _circle(sections)
+    n_v = m * sections
+    verts = np.empty((n_v + int(cap_bottom) + int(cap_top), 3), dtype=np.float64)
+    shell = verts[:n_v].reshape(m, sections, 3)
+    shell[:, :, :2] = rings[:, None, :2] + rings[:, None, 3:] * circle
+    shell[:, :, 2] = rings[:, None, 2]
+    # The fans' centres, bottom first.
+    if cap_bottom:
+        verts[n_v] = rings[0, :3]
+    if cap_top:
+        verts[-1] = rings[-1, :3]
+
+    faces = _loft_faces(m, sections, bool(cap_bottom), bool(cap_top))
+    return trimesh.Trimesh(vertices=verts, faces=faces.copy(), process=False)
+
+
+# A scaffold is thousands of these lofts in a handful of shapes — every arm and
+# every link is two rings of the same polygon — so the parts that depend only on
+# the shape are worked out once. Both come back shared: copy before handing one
+# to anything that might write to it.
+
+
+@lru_cache(maxsize=16)
+def _circle(sections: int) -> np.ndarray:
     ang = np.linspace(0.0, 2.0 * np.pi, sections, endpoint=False)
-    ca, sa = np.cos(ang), np.sin(ang)
+    return np.column_stack([np.cos(ang), np.sin(ang)])
 
-    verts = np.empty((m * sections, 3), dtype=np.float64)
-    for i, (cx, cy, z, r) in enumerate(rings):
-        s = i * sections
-        verts[s : s + sections, 0] = cx + r * ca
-        verts[s : s + sections, 1] = cy + r * sa
-        verts[s : s + sections, 2] = z
 
+@lru_cache(maxsize=256)
+def _loft_faces(m: int, sections: int, cap_bottom: bool, cap_top: bool) -> np.ndarray:
+    """The triangles of an ``m``-ring loft. See :func:`mesh_rings`."""
     k = np.arange(sections, dtype=np.intp)
     k1 = (k + 1) % sections
 
@@ -139,23 +161,15 @@ def mesh_rings(
         faces.append(np.column_stack([lo + k, lo + k1, up + k1]))
         faces.append(np.column_stack([lo + k, up + k1, up + k]))
 
-    extra = []
-    n_v = len(verts)
+    centre = m * sections
     if cap_bottom:
-        c = n_v + len(extra)
-        extra.append([rings[0, 0], rings[0, 1], rings[0, 2]])
         # Reversed winding so the fan's normal points down.
-        faces.append(np.column_stack([np.full(sections, c), k1, k]))
+        faces.append(np.column_stack([np.full(sections, centre), k1, k]))
+        centre += 1
     if cap_top:
-        c = n_v + len(extra)
-        extra.append([rings[-1, 0], rings[-1, 1], rings[-1, 2]])
         base = (m - 1) * sections
-        faces.append(np.column_stack([np.full(sections, c), base + k, base + k1]))
-
-    if extra:
-        verts = np.vstack([verts, np.asarray(extra, dtype=np.float64)])
-
-    return trimesh.Trimesh(vertices=verts, faces=np.vstack(faces), process=False)
+        faces.append(np.column_stack([np.full(sections, centre), base + k, base + k1]))
+    return np.vstack(faces)
 
 
 def _dedupe_rings(rings: np.ndarray) -> np.ndarray:
@@ -472,9 +486,24 @@ def make_joint(
     radius = float(radius)
     if radius <= _EPS:
         return trimesh.Trimesh()
-    ball = trimesh.creation.icosphere(subdivisions=subdivisions, radius=radius)
-    ball.apply_translation(np.asarray(centre, dtype=np.float64))
-    return ball
+    vertices, faces = _icosphere(subdivisions)
+    return trimesh.Trimesh(
+        vertices=vertices * radius + np.asarray(centre, dtype=np.float64),
+        faces=faces.copy(),
+        process=False,
+    )
+
+
+@lru_cache(maxsize=8)
+def _icosphere(subdivisions: int) -> tuple[np.ndarray, np.ndarray]:
+    """The unit ball every joint is a scaled copy of.
+
+    There is one at each end of every link and at the foot of every arm, and
+    subdividing an icosahedron afresh for each was the largest single cost of
+    lofting a scaffold.
+    """
+    ball = trimesh.creation.icosphere(subdivisions=subdivisions, radius=1.0)
+    return np.array(ball.vertices), np.array(ball.faces)
 
 
 # --------------------------------------------------------------------------- #

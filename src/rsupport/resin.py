@@ -69,7 +69,6 @@ import trimesh
 from scipy.spatial import Delaunay, QhullError, cKDTree
 
 from .avoidance import AvoidanceField, strut_lean
-from .mesh_io import concat
 from .raycast import DownRay
 from .supports import (
     LineXY,
@@ -220,12 +219,31 @@ def build_resin(
 
     parts = [m for m in parts if m is not None and len(m.faces)]
     return SupportBuild(
-        mesh=concat(*parts),
+        mesh=_gather(parts),
         n_points=sum(len(s.arms) for s in shafts),
         n_braces=n_links,
         dropped=dropped,
         warnings=warnings,
         joints=np.asarray(joints, dtype=np.float64).reshape(-1, 4),
+    )
+
+
+def _gather(parts: list[trimesh.Trimesh]) -> trimesh.Trimesh:
+    """Every shell of the scaffold in one mesh, overlapping and un-unioned.
+
+    :func:`rsupport.mesh_io.concat` for meshes known to be bare vertices and
+    faces. The general one also reconciles colours, metadata and attributes
+    pairwise, and over a couple of thousand struts that have none, looking for
+    them is all it does.
+    """
+    if not parts:
+        return trimesh.Trimesh()
+    counts = np.array([len(m.vertices) for m in parts], dtype=np.int64)
+    offsets = np.repeat(np.cumsum(counts) - counts, [len(m.faces) for m in parts])
+    return trimesh.Trimesh(
+        vertices=np.concatenate([m.vertices for m in parts]),
+        faces=np.concatenate([m.faces for m in parts]) + offsets[:, None],
+        process=False,
     )
 
 

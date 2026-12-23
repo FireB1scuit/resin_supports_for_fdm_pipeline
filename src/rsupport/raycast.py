@@ -28,14 +28,20 @@ class DownRay:
             ``trimesh.Trimesh`` works directly.
         target_cells: rough number of grid cells to aim for. The grid is sized
             from the model's XY footprint so cells stay near triangle scale.
+            Defaults to 128 x 128, and more on a dense mesh: a fixed grid under
+            a million triangles puts hundreds in every cell, and each query
+            tests all of them. It is a speed setting only — a column finds the
+            same crossings whatever the cells are.
     """
 
-    def __init__(self, mesh, target_cells: int = 128 * 128):
+    def __init__(self, mesh, target_cells: int | None = None):
         tri = np.asarray(mesh.triangles, dtype=np.float64)
         if tri.ndim != 3 or tri.shape[1:] != (3, 3):
             raise ValueError(f"expected (F,3,3) triangles, got {tri.shape}")
         self.tri = tri
         self.n_faces = len(tri)
+        if target_cells is None:
+            target_cells = max(128 * 128, self.n_faces // 4)
 
         self._a = tri[:, 0, :]
         self._b = tri[:, 1, :]
@@ -60,8 +66,11 @@ class DownRay:
 
     def _build_grid(self) -> None:
         """Bucket every triangle into the cells its XY bounding box covers."""
-        tmin = self.tri[:, :, :2].min(axis=1)
-        tmax = self.tri[:, :, :2].max(axis=1)
+        # Pairwise rather than `.min(axis=1)`: numpy reduces a length-3 axis
+        # one tiny loop per row, which is some ten times slower.
+        a, b, c = self._a[:, :2], self._b[:, :2], self._c[:, :2]
+        tmin = np.minimum(np.minimum(a, b), c)
+        tmax = np.maximum(np.maximum(a, b), c)
 
         i0 = np.clip(((tmin[:, 0] - self.origin[0]) / self.cell).astype(np.intp), 0, self.nx - 1)
         i1 = np.clip(((tmax[:, 0] - self.origin[0]) / self.cell).astype(np.intp), 0, self.nx - 1)

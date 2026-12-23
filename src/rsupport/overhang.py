@@ -26,7 +26,7 @@ matches PLAN.md's wording, "n · (-Z) beyond the overhang angle".
 
 No spatial index is used anywhere in this module: ``rtree``/``embree`` are not
 installed (see CLAUDE.md), so ``mesh.section`` and friends that need them are
-avoided in favour of ``mesh_multiplane`` plus a hand-rolled loop walker.
+avoided in favour of a hand-rolled plane cut and loop walker.
 """
 
 from __future__ import annotations
@@ -36,9 +36,8 @@ from dataclasses import dataclass
 import numpy as np
 import shapely
 import trimesh
-from shapely.geometry import MultiLineString, Polygon
-from shapely.ops import polygonize, unary_union
-from trimesh.intersections import mesh_multiplane
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 __all__ = [
     "overhang_severity",
@@ -121,32 +120,33 @@ def _walk_rings(vertices: np.ndarray, edges: np.ndarray) -> list[np.ndarray] | N
     if degree.max() != 2 or degree[used].min() != 2:
         return None
 
+    # Every used vertex has exactly two edge ends, so a stable sort of the ends
+    # by vertex puts each vertex's pair of neighbours side by side, in edge
+    # order.
+    ends = edges.reshape(-1)
+    partner = edges[:, ::-1].reshape(-1)
+    pairs = partner[np.argsort(ends, kind="stable")].reshape(-1, 2)
     neighbour = np.full((n_vert, 2), -1, dtype=np.intp)
-    slot = np.zeros(n_vert, dtype=np.intp)
-    for a, b in edges:
-        neighbour[a, slot[a]] = b
-        slot[a] += 1
-        neighbour[b, slot[b]] = a
-        slot[b] += 1
+    neighbour[used] = pairs
 
-    seen = np.zeros(n_vert, dtype=bool)
+    # Plain lists for the walk itself: it reads one element at a time, which is
+    # the one thing numpy arrays are slow at.
+    first, second = neighbour[:, 0].tolist(), neighbour[:, 1].tolist()
+    seen = [False] * n_vert
     rings: list[np.ndarray] = []
-    for start in np.nonzero(used)[0]:
+    for start in np.nonzero(used)[0].tolist():
         if seen[start]:
             continue
-        loop = [int(start)]
+        loop = [start]
         seen[start] = True
-        prev, cur = int(start), int(neighbour[start, 0])
-        while cur != -1 and cur != start:
+        prev, cur = start, first[start]
+        while cur != start:
             if seen[cur]:  # ran into another loop: input was not clean
                 return None
             seen[cur] = True
             loop.append(cur)
-            n0, n1 = neighbour[cur]
-            nxt = int(n1) if int(n0) == prev else int(n0)
-            prev, cur = cur, nxt
-        if cur != start:  # open chain
-            return None
+            n0 = first[cur]
+            prev, cur = cur, (second[cur] if n0 == prev else n0)
         if len(loop) >= 3:
             rings.append(np.asarray(loop, dtype=np.intp))
     return rings
@@ -170,9 +170,10 @@ def _nest(rings: list[Polygon]) -> list[Polygon]:
 
     parent = np.full(n, -1, dtype=np.intp)
     for i in range(n):
-        enclosing = shapely.contains(geoms, rings[i])
-        enclosing &= areas > areas[i] * (1.0 + 1e-12)
-        cand = np.nonzero(enclosing)[0]
+        # Only something bigger can enclose it, and asking that first is free.
+        cand = np.nonzero(areas > areas[i] * (1.0 + 1e-12))[0]
+        if len(cand):
+            cand = cand[shapely.contains(geoms[cand], rings[i])]
         if len(cand):
             parent[i] = cand[np.argmin(areas[cand])]
 
@@ -189,6 +190,9 @@ def _nest(rings: list[Polygon]) -> list[Polygon]:
             for j in range(n)
             if parent[j] == i and depth[j] % 2 == 1
         ]
+        if not holes and not len(rings[i].interiors):
+            out.append(rings[i])  # already a checked, simple outline
+            continue
         poly = Polygon(rings[i].exterior.coords, holes)
         if not poly.is_valid:
             poly = poly.buffer(0)
@@ -212,21 +216,38 @@ def _section_polygons(segments: np.ndarray, digits: int) -> list[Polygon]:
     edges = edges[edges[:, 0] != edges[:, 1]]
     if len(edges) == 0:
         return []
-    edges = np.unique(np.sort(edges, axis=1), axis=0)
+    # Packed into one integer per edge, which sorts in the same order as the
+    # rows would and does not need numpy's far slower row-wise `unique`.
+    edges = np.sort(edges, axis=1).astype(np.int64)
+    packed = np.unique(edges[:, 0] * len(verts) + edges[:, 1])
+    edges = np.column_stack([packed // len(verts), packed % len(verts)]).astype(np.intp)
 
     loops = _walk_rings(verts, edges)
     if loops is None:
         # Messy section (non-manifold, or two shells crossing exactly on the
         # plane). Let shapely sort it out; its faces are used as-is, which can
         # fill an internal hole but never invents or loses an outline.
-        lines = MultiLineString([[tuple(verts[a]), tuple(verts[b])] for a, b in edges])
-        return [g for g in polygonize(unary_union(lines)) if g.area > 0.0]
+        lines = shapely.multilinestrings(shapely.linestrings(verts[edges]))
+        pieces = shapely.get_parts(unary_union(lines))
+        return [g for g in shapely.polygonize(pieces).geoms if g.area > 0.0]
+    if not loops:
+        return []
 
+    # Built and checked as one batch: a sculpt is hundreds of loops, and going
+    # through shapely one object at a time costs more than the geometry does.
+    outlines = shapely.polygons(
+        shapely.linearrings(
+            verts[np.concatenate(loops)],
+            indices=np.repeat(np.arange(len(loops), dtype=np.intp), [len(p) for p in loops]),
+        )
+    )
     rings: list[Polygon] = []
-    for loop in loops:
-        poly = Polygon(verts[loop])
-        if not poly.is_valid:
-            poly = poly.buffer(0)
+    for poly, valid, area in zip(outlines, shapely.is_valid(outlines), shapely.area(outlines)):
+        if valid:
+            if area > 0.0:
+                rings.append(poly)
+            continue
+        poly = poly.buffer(0)
         if poly.geom_type == "Polygon" and poly.area > 0.0:
             rings.append(poly)
         elif poly.geom_type == "MultiPolygon":
@@ -234,27 +255,136 @@ def _section_polygons(segments: np.ndarray, digits: int) -> list[Polygon]:
     return _nest(rings)
 
 
+class _Spans:
+    """A mesh's faces with their Z extents, ready to be cut.
+
+    Working out which faces a plane could touch means looking at all of them,
+    so a caller about to slice the same mesh many times over - the bisection
+    in :func:`find_islands` does it one plane at a time - builds this once.
+    """
+
+    __slots__ = ("vertices", "faces", "tri_z", "low", "high", "digits")
+
+    def __init__(self, mesh):
+        self.vertices = np.asarray(mesh.vertices, dtype=np.float64)
+        self.faces = np.asarray(mesh.faces, dtype=np.intp)
+        self.tri_z = self.vertices[:, 2][self.faces]
+        # Pairwise rather than `.min(axis=1)`: numpy reduces a length-3 axis
+        # one tiny loop per row, which is some ten times slower.
+        a, b, c = self.tri_z.T
+        # A hair wider than the tolerance that decides whether a vertex is on
+        # a plane: these only shortlist, the signs decide.
+        slack = 2.0 * trimesh.constants.tol.merge
+        self.low = np.minimum(np.minimum(a, b), c) - slack
+        self.high = np.maximum(np.maximum(a, b), c) + slack
+        self.digits = _snap_digits(mesh)
+
+
+def _slice_segments(spans: _Spans, heights: np.ndarray) -> list[np.ndarray]:
+    """Cut the mesh at every height at once: one ``(n, 2, 2)`` array per plane.
+
+    What ``trimesh.intersections.mesh_multiplane`` computes, coordinate for
+    coordinate and in the same order, for the only plane this project cuts
+    with: a horizontal one. That function goes back over *every* face of the
+    model for *every* plane, and a plane through a sculpt touches a percent or
+    two of them, so on a detailed model nearly all of its work was establishing
+    that a face is nowhere near the cut. Here each face is matched to the
+    planes inside its own Z extent once, and only those pairs are looked at.
+
+    A vertex within ``tol.merge`` of a plane counts as on it. That gives the
+    three ways a face can contribute, which come out in this order per plane:
+
+    * one vertex on one side, two on the other - the ordinary crossing;
+    * one vertex on the plane, the others on either side of it;
+    * one edge on the plane with the third vertex *above*. Only above: taking
+      both would trace the rim of a coplanar region twice.
+    """
+    vertices, faces = spans.vertices, spans.faces
+    n_planes = len(heights)
+    merge = trimesh.constants.tol.merge
+
+    if n_planes == 1:
+        face = np.nonzero((spans.low <= heights[0]) & (spans.high >= heights[0]))[0]
+        plane = np.zeros(len(face), dtype=np.intp)
+    else:
+        order = np.argsort(heights, kind="stable")
+        ladder = heights[order]
+        first = np.searchsorted(ladder, spans.low, side="left")
+        counts = np.searchsorted(ladder, spans.high, side="right") - first
+        total = int(counts.sum())
+
+        face = np.repeat(np.arange(len(faces), dtype=np.intp), counts)
+        step = np.arange(total, dtype=np.intp) - np.repeat(np.cumsum(counts) - counts, counts)
+        plane = order[np.repeat(first, counts) + step]
+
+    dots = spans.tri_z[face] - heights[plane][:, None]
+    signs = np.zeros(dots.shape, dtype=np.int8)
+    signs[dots < -merge] = -1
+    signs[dots > merge] = 1
+    on = signs == 0
+    n_on = on.sum(axis=1)
+    balance = signs.sum(axis=1)
+
+    def crossing(which, tail, head):
+        """Where the edge from ``tail`` to ``head`` passes through its plane."""
+        a, b = vertices[tail], vertices[head]
+        along = trimesh.util.unitize(b - a)
+        t = (heights[plane[which]] - a[:, 2]) / along[:, 2]
+        return a[:, :2] + t[:, None] * along[:, :2]
+
+    # One vertex alone on its side of the plane.
+    basic = np.nonzero((n_on == 0) & (np.abs(balance) == 1))[0]
+    alone = np.argmax(signs[basic] == -balance[basic][:, None], axis=1)
+    tri = faces[face[basic]]
+    row = np.arange(len(basic))
+    apex = tri[row, alone]
+    cut = np.stack(
+        [
+            crossing(basic, apex, tri[row, (alone + 1) % 3]),
+            crossing(basic, apex, tri[row, (alone + 2) % 3]),
+        ],
+        axis=1,
+    )
+
+    # One vertex on the plane, one either side.
+    through = np.nonzero((n_on == 1) & (balance == 0))[0]
+    tri = faces[face[through]]
+    touching = tri[on[through]]
+    edge = tri[~on[through]].reshape(-1, 2)
+    split = np.stack(
+        [vertices[touching][:, :2], crossing(through, edge[:, 0], edge[:, 1])], axis=1
+    )
+
+    # An edge lying in the plane, the rest of the face above it.
+    resting = np.nonzero((n_on == 2) & (balance == 1))[0]
+    rim = vertices[faces[face[resting]][on[resting]].reshape(-1, 2)][:, :, :2]
+
+    segments = np.concatenate([cut, split, rim])
+    where = np.concatenate([plane[basic], plane[through], plane[resting]])
+    # Stable, so within a plane the three cases stay in turn and in face order.
+    by_plane = np.argsort(where, kind="stable")
+    bounds = np.cumsum(np.bincount(where, minlength=n_planes))[:-1]
+    return np.split(segments[by_plane], bounds)
+
+
 def slice_polygons(mesh, heights) -> list[list[Polygon]]:
     """Cross-section the mesh at a set of absolute Z heights.
 
     Args:
-        mesh: a ``trimesh.Trimesh``.
+        mesh: a ``trimesh.Trimesh``, or the ``_Spans`` of one.
         heights: (m,) absolute Z values.
 
     Returns:
         A list of m lists of shapely polygons, in XY. Polygons carry their
-        holes. Uses ``trimesh.intersections.mesh_multiplane``, which caches the
-        vertex/plane dot product across all m planes - so one call with m
-        heights is far cheaper than m calls with one.
+        holes. Every plane is cut in one pass over the faces - see
+        :func:`_slice_segments` - so one call with m heights is far cheaper
+        than m calls with one.
     """
     heights = np.atleast_1d(np.asarray(heights, dtype=np.float64))
     if len(heights) == 0:
         return []
-    lines, _, _ = mesh_multiplane(
-        mesh, np.zeros(3), np.array([0.0, 0.0, 1.0]), heights
-    )
-    digits = _snap_digits(mesh)
-    return [_section_polygons(seg, digits) for seg in lines]
+    spans = mesh if isinstance(mesh, _Spans) else _Spans(mesh)
+    return [_section_polygons(seg, spans.digits) for seg in _slice_segments(spans, heights)]
 
 
 # ------------------------------------------------------------------- islands
@@ -348,9 +478,9 @@ def find_islands(
         min_area: mm^2. Cross-sections smaller than this are slivers from a
             plane grazing a curved surface, not real islands.
         step: Z distance between slice planes. Defaults to ``layer_height``.
-            **Cost**: slicing dominates stage 2. Measured on a 41k-face, 41 mm
-            miniature, a full 0.08 mm pass is 512 planes at ~1.5 s; a 4x step
-            is 128 planes at ~0.4 s. :mod:`rsupport.sampling` therefore calls
+            **Cost**: slicing dominates stage 2. Measured on a 46k-face, 25 mm
+            miniature on a desktop, a full 0.08 mm pass takes ~0.31 s and a 4x
+            step ~0.17 s, and a browser is several times slower at both. :mod:`rsupport.sampling` therefore calls
             this with ``step = 4 * layer_height`` and lets ``refine`` recover
             the Z precision. The tradeoff of a coarse step is that an island
             shorter in Z than one step can fall between two planes and be
@@ -377,7 +507,8 @@ def find_islands(
     if len(heights) < 2:
         return []
 
-    layers = slice_polygons(mesh, heights)
+    spans = _Spans(mesh)
+    layers = slice_polygons(spans, heights)
 
     islands: list[Island] = []
     for i in range(1, len(layers)):
@@ -392,7 +523,7 @@ def find_islands(
                 continue
             z = float(heights[i])
             if refine and step > layer_height:
-                z = _refine_start_z(mesh, poly, float(heights[i - 1]), z, layer_height)
+                z = _refine_start_z(spans, poly, float(heights[i - 1]), z, layer_height)
             xy = _interior_point(poly)
             islands.append(
                 Island(
