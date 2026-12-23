@@ -70,7 +70,7 @@ PLATE_ONLY_DROP_BUDGET = 0.035  # fraction of contact points, restricted to the 
 # The lattice has to round somewhere and it always rounds toward refusing a
 # position, so the raster field was uniformly the worse of the two and carried
 # the looser budget. On this sample it no longer is: per preset it goes both
-# ways — 3 drops against the polygon field's 2 on mini_0.2, but 8 against 10 on
+# ways — nothing dropped by either on mini_0.2, but 6 against 9 on
 # mini_0.2_dense — because refusing one route sends a shaft down a different one,
 # and quantisation is not the only thing that decides whether that one lands.
 # Worst case is 2.32% on mini_0.2_dense, under the polygon field's worst, so this

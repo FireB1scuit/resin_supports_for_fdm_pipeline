@@ -649,3 +649,23 @@ def test_smoke_a_few_hundred_points():
     assert build.n_points >= len(pts) - 5
     assert elapsed < 60.0
     assert_printable(build.mesh, PARAMS, model, joints=build.joints)
+
+
+def test_the_default_shaft_is_thick_enough_over_its_whole_height():
+    """The published guidance is about the *average* diameter of a finished
+    column, and ours taper, so the diameter at the foot is not the number to
+    hold against it. 1.2 mm at the foot looked like it was in range and
+    averaged 0.93."""
+    p = presets.get()
+    assert 1.0 <= (p.shaft_lower_diameter + p.shaft_upper_diameter) / 2 <= 1.4
+    # Thick shafts, thin tips: it is the tip that leaves a scar.
+    assert p.tip_diameter == pytest.approx(0.3)
+
+
+def test_a_chosen_shaft_takes_everything_sized_off_it_along():
+    thin, thick = presets.from_nozzle(0.2), presets.from_nozzle(0.2, shaft_diameter=1.5)
+    for name in ("shaft_lower_diameter", "shaft_upper_diameter", "arm_diameter", "tip_length"):
+        assert getattr(thick, name) > getattr(thin, name), name
+    # ...but not what belongs to the nozzle.
+    for name in ("tip_diameter", "max_unsupported_span", "xy_clearance", "layer_height"):
+        assert getattr(thick, name) == getattr(thin, name), name

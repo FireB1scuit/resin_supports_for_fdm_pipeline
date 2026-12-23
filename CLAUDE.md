@@ -65,7 +65,8 @@ If a push to `main` is ever attempted, stop and open a PR instead.
   should print; the pipeline only sets it down on the bed. Auto-orientation exists in
   `orient.py` and is reachable from the CLI (`--auto-orient`) and from `POST /api/orient`,
   but is **opt-in** and must never be on the default path. The UI has no button for it —
-  only manual rotation sliders (`POST /api/rotate`) and the "file's pose" reset.
+  only the rotation rings and their degree boxes (`POST /api/rotate`) and the "file's pose"
+  reset.
 - **The plate is z=0, and by default the model is not on it.** `lift_height` (default
   5 mm, slider 0-20) floats the whole model and the scaffold carries it, exactly as a
   resin print does. Consequences, all of them load-bearing:
@@ -191,8 +192,8 @@ If a push to `main` is ever attempted, stop and open a PR instead.
     measured table is in `avoidance.py`), and the lattice rounds toward *refusing* a position
     rather than allowing one, which is what keeps the self-printability invariant intact
     (violations are 0 under both). It is not reliably the one that drops more, though:
-    on the current sample it goes both ways per preset — 3 against 2 on `mini_0.2`, 8
-    against 10 on `mini_0.2_dense` — because refusing one route sends a shaft down
+    on the current sample neither drops anything on `mini_0.2`, and on `mini_0.2_dense`
+    the raster one drops 6 against 9 — because refusing one route sends a shaft down
     another, and quantisation is not the only thing deciding whether that one lands.
     Hence two drop budgets in `tests/test_pipeline.py`; they are two measurements of two
     implementations, not a relaxation of one. Do not merge them.
@@ -254,8 +255,9 @@ If a push to `main` is ever attempted, stop and open a PR instead.
   not watertight (60 naked edges on the `table` scene). Capping them is now safe — a cap
   sits inside its ball — but it is a deliberate open question, not an oversight.
 - **Nothing in the panel builds anything. The generate button is the only entry
-  point into a stage**, and it is the only control that lives on the canvas rather
-  than in the sidebar. A dial's `change` handler records how far back the next
+  point into a stage.** It sits in the panel's pinned foot beside the result and the
+  download, because those three are what the panel is for and none of them may be at the
+  bottom of a scroll. A dial's `change` handler records how far back the next
   build has to start (`markStale`, scopes `geometry` < `points`) and stops there;
   `generate` in `app.js` is the one place `runPoints`/`runSupports` are called
   from. Do not add a listener that re-runs a stage — the six-sliders-six-rebuilds
@@ -272,6 +274,22 @@ If a push to `main` is ever attempted, stop and open a PR instead.
   and the printable limit have no slider — so the name rides on
   `state.pendingPreset` until the next stage-2 call spends it. Dropping that is
   how a preset silently only half-applies.
+- **The settings are a drawing, and the drawing is the menu.** `static/anatomy.js` draws one
+  small support to scale from the dials as they stand; its eight parts are the tabs, in the
+  order the parts run from contact to plate. `PART_KEYS` in `app.js` says which dials belong
+  to which part and what the server calls them; a new dial goes there, in `DIAL_SCOPE` and in
+  its part's section of `index.html`. The drawing is an illustration: it may follow a dial
+  while it is still moving, and it must never call a stage.
+- **A hue means one thing, on the canvas and in the panel.** Grey model, orange support, cyan
+  contact, red failure, green plate (and the generate button). The layer buttons carry those
+  colours, so they are the legend; there is no separate one to cover the model with. The
+  rotation rings' red/green/blue is the one exemption, recorded at the top of `index.html`.
+- **The mat's figures are true millimetres.** It is rebuilt at a new size (`buildMat`), never
+  scaled, and only ever grows. It writes no depth and is one-sided, so nothing on it can
+  flicker and the bases can still be seen from underneath. Its shadow is redrawn only when
+  something in the scene moves: call `sceneChanged()`, not just `wake()`.
+- **The camera moves only when asked.** Framing happens on the first model of a session and
+  from the view buttons (`lookFrom`), never on selecting, rotating or adding.
 - **The fast paths are exact, and that is the condition they exist on.** The slicer
   (`overhang._slice_segments`), the lattice dilation, nearest-cell search and scanline
   fill (`avoidance_raster._grow`, `RasterRegion.nearest`, `_fill`), the winding repair
@@ -336,19 +354,6 @@ If a push to `main` is ever attempted, stop and open a PR instead.
   API that is not there, and one un-stamped URL looks fine until somebody's browser
   pairs it with the wrong deploy. `ASSET_LINKS` is a hand-kept list of what loads what,
   so a rename that leaves it behind fails the build rather than shipping a stale link.
-- **Refresh the todo list in the UI before every push.** `todo notes.md` is the original;
-  the `<ul>` inside `#todolist` in `web/static/index.html` is a hand-kept copy of its
-  bullets, shown by the todo button in the top bar. Nothing syncs them, so re-copy them as
-  the last step before pushing, every time — read the file, and make the list items match
-  its bullets one for one, in order:
-  - Bullets only (`- …`), no headings, and drop the `- ` marker.
-  - Copy the wording **verbatim** — do not tidy, reword, shorten, or re-order. The point
-    is that the site says exactly what the notes say. HTML-escape what needs it.
-  - An item finished in this change comes out of `todo notes.md` first, then out of the
-    list; the two edits go in the same commit.
-  This is user-facing copy on the live site, so a stale list is a wrong statement to
-  visitors, not just an untidy file. It is also the one thing here nothing can catch for
-  you — check it even when the change had nothing to do with the todo list.
 - Run `pytest` before pushing.
 
 ## Layout
@@ -373,7 +378,8 @@ src/rsupport/
   web/core.py     every stage, with no transport attached
   web/app.py      FastAPI in front of core — the served build
   web/browser.py  the same routes in-process — the hosted, serverless build
-  web/static/     three.js viewer; transport.js picks which front end it talks to
+  web/static/     three.js viewer; transport.js picks which front end it talks to;
+                  anatomy.js draws the support the settings hang off
 scripts/build_web.py   assembles the static bundle
 ```
 

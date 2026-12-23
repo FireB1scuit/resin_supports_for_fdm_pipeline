@@ -224,3 +224,23 @@ def test_the_viewer_sizes_itself_in_css_pixels(bundle):
     app = (bundle / "app.js").read_text(encoding="utf-8")
     resize = app[app.index("function resize()") : app.index("function wake()")]
     assert "canvas.width" not in resize
+
+
+def test_every_element_the_script_asks_for_is_on_the_page(bundle):
+    """`$()` throws on a missing id, but only once something reaches for it,
+    which for a control nobody has pressed yet is in front of a user."""
+    app = (bundle / "app.js").read_text(encoding="utf-8")
+    page = (bundle / "index.html").read_text(encoding="utf-8")
+    asked = set(re.findall(r"\$\('([A-Za-z0-9_]+)'\)", app))
+    there = set(re.findall(r'\bid="([^"]+)"', page))
+    assert len(asked) > 40
+    assert asked <= there, sorted(asked - there)
+
+
+def test_every_part_of_the_drawing_has_its_tab_and_its_dials(bundle):
+    parts = re.search(r"PARTS = \[(.*?)\]", (bundle / "anatomy.js").read_text(encoding="utf-8"))
+    names = re.findall(r"'(\w+)'", parts.group(1))
+    page = (bundle / "index.html").read_text(encoding="utf-8")
+    assert len(names) == 8
+    for name in names:
+        assert f'id="tab-{name}"' in page and f'id="part-{name}"' in page, name
