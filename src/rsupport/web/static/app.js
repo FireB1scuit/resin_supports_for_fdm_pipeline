@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from './OrbitControls.js';
 import { STLLoader } from './STLLoader.js';
 import { api, postJSON, download, isServerless, onProgress, warmUp } from './transport.js';
+import { drawAnatomy, PARTS } from './anatomy.js';
 
 // ---------------------------------------------------------------- state
 //
@@ -140,7 +141,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0f1115);
+scene.background = new THREE.Color();   // set from the theme, see applyTheme
 
 // Everything downstream is Z-up, because that is how print beds work. Telling
 // three.js the same avoids transposing coordinates on every message.
@@ -155,37 +156,147 @@ controls.dampingFactor = 0.08;
 // Turned down from 1.5 + 1.9. The old pair drove the support orange to
 // near-white on every face pointing at the key, which flattened a field of
 // round shafts into one bright mass — the exact thing you are trying to read.
-scene.add(new THREE.HemisphereLight(0xdfe6f2, 0x1b1f26, 1.0));
-const key = new THREE.DirectionalLight(0xffffff, 1.2);
+scene.add(new THREE.HemisphereLight(0xf4f7ff, 0x5f6f69, 1.5));
+const key = new THREE.DirectionalLight(0xfff6ea, 1.75);
 key.position.set(60, -80, 120);
-scene.add(key);
-const rim = new THREE.DirectionalLight(0x88a8ff, 0.5);
+scene.add(key, key.target);
+const rim = new THREE.DirectionalLight(0xa8bcff, 0.45);
 rim.position.set(-70, 60, 30);
 scene.add(rim);
 
-const grid = new THREE.GridHelper(240, 24, 0x3a4150, 0x23272f);
-grid.rotation.x = Math.PI / 2;   // GridHelper is XZ by default; we want the XY bed
-scene.add(grid);
+// The model casts a shadow on the mat, and only on the mat. It is not there for
+// atmosphere: by default the model floats, and without something under it there
+// is no telling a model hanging 5 mm up from a smaller one sitting further
+// away. The shadow map is redrawn when the scene changes and never because the
+// camera moved — on a dense sculpt it costs as much as a frame does.
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.radius = 3;
 
-// A grid alone gives depth but no floor: with the camera low there is nothing
-// to say where the plate stops. A near-black quad just under the grid lines
-// reads as the bed, and a brighter cross marks the origin the model is dropped
-// onto. Both scale with the grid.
-const plate = new THREE.Mesh(
-  new THREE.PlaneGeometry(240, 240),
-  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.025,
-                                depthWrite: false }),
-);
-plate.position.z = -0.05;        // under the grid lines, so they stay crisp
-plate.renderOrder = -1;
-scene.add(plate);
+/** Something that casts a shadow has moved, appeared or gone. */
+function sceneChanged() {
+  renderer.shadowMap.needsUpdate = true;
+  wake();
+}
 
-const axes = new THREE.LineSegments(
-  new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(
-    [-12, 0, 0, 12, 0, 0, 0, -12, 0, 0, 12, 0], 3)),
-  new THREE.LineBasicMaterial({ color: 0x59616f }),
-);
-scene.add(axes);
+// ---------------------------------------------------------------- the mat
+//
+// The plate is a cutting mat: ruled every 10 mm, heavier every 50, numbered
+// along all four edges from the front left corner. Its figures are true, which
+// is why it is rebuilt at a new size rather than scaled when a bigger model
+// arrives — a scaled ruler is a ruler that lies.
+//
+// None of it writes depth. The sheet, the lines and the shadow all lie on the
+// same plane and are simply painted in that order, so they cannot flicker
+// against each other however far out the camera goes. And it is one-sided on
+// purpose: from underneath it is not there, so you can still look up at the
+// bases.
+//
+const MAT_STEP = 20;        // mm the mat grows by; twice the ruling, so 0 stays on a line
+const MAT_MIN = 120;
+const MAT_BORDER = 7;       // mm of margin round the ruling, where the figures go
+let matSize = 0;
+let matGroup = null;
+
+function cssColor(name) {
+  return new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+}
+
+/** One quad per figure, all cut from a single strip of drawn numerals. */
+function matNumerals(size, color) {
+  const n = size / 10 + 1, half = size / 2;
+  const cw = 96, ch = 48, cols = 10;
+  const cv = document.createElement('canvas');
+  cv.width = cw * cols; cv.height = ch * Math.ceil(n / cols);
+  const c = cv.getContext('2d');
+  c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = `600 38px Archivo, "Segoe UI", sans-serif`;
+  const pos = [], uv = [];
+  const put = (i, x, y, turn) => {
+    const h = 2.6, w = h * cw / ch, cos = Math.cos(turn), sin = Math.sin(turn);
+    const u0 = (i % cols) / cols, v1 = 1 - Math.floor(i / cols) * ch / cv.height;
+    const u1 = u0 + 1 / cols, v0 = v1 - ch / cv.height;
+    const corner = (a, b) => pos.push(x + a * cos - b * sin, y + a * sin + b * cos, 0);
+    corner(-w / 2, -h / 2); corner(w / 2, -h / 2); corner(w / 2, h / 2);
+    corner(-w / 2, -h / 2); corner(w / 2, h / 2); corner(-w / 2, h / 2);
+    uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+  };
+  const out = half + MAT_BORDER * .52;
+  for (let i = 0; i < n; i++) {
+    c.fillText(String(i * 10), cw * (i % cols + .5), ch * (Math.floor(i / cols) + .54));
+    const at = i * 10 - half;
+    put(i, at, -out, 0);
+    put(i, at, out, 0);
+    put(i, -out, at, Math.PI / 2);
+    put(i, out, at, Math.PI / 2);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: tex, color, transparent: true, depthWrite: false }));
+}
+
+function buildMat(size) {
+  if (matGroup) {
+    scene.remove(matGroup);
+    matGroup.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+  }
+  matSize = size;
+  matGroup = new THREE.Group();
+  const half = size / 2, edge = half + MAT_BORDER, r = 5;
+
+  const outline = new THREE.Shape();
+  outline.moveTo(-edge + r, -edge).lineTo(edge - r, -edge).quadraticCurveTo(edge, -edge, edge, -edge + r)
+    .lineTo(edge, edge - r).quadraticCurveTo(edge, edge, edge - r, edge)
+    .lineTo(-edge + r, edge).quadraticCurveTo(-edge, edge, -edge, edge - r)
+    .lineTo(-edge, -edge + r).quadraticCurveTo(-edge, -edge, -edge + r, -edge);
+  const sheet = new THREE.Mesh(new THREE.ShapeGeometry(outline),
+    new THREE.MeshBasicMaterial({ color: cssColor('--mat'), depthWrite: false }));
+
+  const minor = [], major = [];
+  for (let i = 0; i <= size; i += 5) {
+    const at = i - half;
+    // Half-centimetre ticks reach a little way in; whole ones run right across.
+    if (i % 10) {
+      const t = half - 1.6;
+      minor.push(at, -half, 0, at, -t, 0, at, half, 0, at, t, 0, -half, at, 0, -t, at, 0, half, at, 0, t, at, 0);
+    } else {
+      // Heavy lines count out from the middle, so the cross a model is dropped
+      // onto is always one of them whatever size the mat has grown to.
+      const heavy = i === 0 || i === size || Math.round(at) % 50 === 0;
+      (heavy ? major : minor).push(at, -half, 0, at, half, 0, -half, at, 0, half, at, 0);
+    }
+  }
+  const ruling = (pts, name) => new THREE.LineSegments(
+    new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)),
+    new THREE.LineBasicMaterial({ color: cssColor(name), depthWrite: false }));
+
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(edge * 2, edge * 2),
+    new THREE.ShadowMaterial({ opacity: .34, depthWrite: false }));
+  shadow.receiveShadow = true;
+
+  [sheet, ruling(minor, '--mat-line'), ruling(major, '--mat-line-2'),
+   matNumerals(size, cssColor('--mat-ink')), shadow].forEach((o, i) => {
+    o.renderOrder = i - 10;
+    o.position.z = -0.02;
+    matGroup.add(o);
+  });
+  scene.add(matGroup);
+
+  const cam = key.shadow.camera;
+  cam.left = cam.bottom = -edge * 1.15;
+  cam.right = cam.top = edge * 1.15;
+  cam.near = 1;
+  cam.far = 160 + size * 3;
+  key.position.set(.38, -.5, .78).multiplyScalar(80 + size);
+  cam.updateProjectionMatrix();
+  sceneChanged();
+}
 
 const world = new THREE.Group();
 scene.add(world);
@@ -194,22 +305,22 @@ const MAT = {
   // Darker than it was (0x9aa3af): the model is the ground the scaffold stands
   // against, and at the old value it was the brightest thing on screen — it
   // competed with the panel text and left the supports nowhere to go.
-  model: new THREE.MeshStandardMaterial({ color: 0x7f8794, roughness: 0.72, metalness: 0.04, flatShading: false }),
+  model: new THREE.MeshStandardMaterial({ color: 0x8b939c, roughness: 0.72, metalness: 0.04, flatShading: false }),
   // The other models sitting in the scene while one is active — dim and a
   // little translucent, so the eye settles on the active model and the
   // scaffold on it, and the rest read as "there, and clickable" rather than
   // competing for attention.
   modelInactive: new THREE.MeshStandardMaterial({
-    color: 0x565c66, roughness: 0.85, metalness: 0.0, transparent: true, opacity: 0.55,
+    color: 0x9aa3a5, roughness: 0.85, metalness: 0.0, transparent: true, opacity: 0.5,
   }),
-  supports: new THREE.MeshStandardMaterial({ color: 0xf2802e, roughness: 0.55, metalness: 0.05 }),
+  supports: new THREE.MeshStandardMaterial({ color: 0xee7623, roughness: 0.6, metalness: 0.05 }),
   // Every model's scaffold is on screen at once now (the view chips are global
   // — see applyVisibility), so the inactive ones get the same treatment their
   // models do. Orange is the loudest thing in the scene; three sculpts' worth
   // of it at full strength would bury the one being worked on, which is the
   // whole point of the active/inactive distinction.
   supportsInactive: new THREE.MeshStandardMaterial({
-    color: 0xa85f2a, roughness: 0.7, metalness: 0.0, transparent: true, opacity: 0.5,
+    color: 0xc98a5c, roughness: 0.7, metalness: 0.0, transparent: true, opacity: 0.5,
   }),
   // Contact points come in two flavours and the difference has to be readable
   // at a glance. Held ones are washed out on purpose — there are hundreds of
@@ -222,7 +333,7 @@ const MAT = {
   // Cyan is as far from both the grey model and the orange scaffold as this
   // scene gets, and it leaves red saying only one thing.
   point: new THREE.MeshBasicMaterial({
-    color: 0x35d6ff, transparent: true, opacity: 0.55, depthWrite: false,
+    color: 0x1fbfe8, transparent: true, opacity: 0.7, depthWrite: false,
   }),
   pointDropped: new THREE.MeshBasicMaterial({ color: 0xff3b30 }),
 };
@@ -263,6 +374,7 @@ const AWAKE_MS = 400;
 const HEARTBEAT_MS = 500;
 let awakeUntil = 0;
 let lastDraw = -Infinity;
+let flight = null;       // a camera move in progress — see lookFrom
 
 function wake() { awakeUntil = performance.now() + AWAKE_MS; }
 
@@ -275,7 +387,8 @@ function tick() {
   requestAnimationFrame(tick);
   const now = performance.now();
   const resized = resize();
-  const moved = controls.update();
+  const flying = fly(now);
+  const moved = controls.update() || flying;
   if (!resized && !moved && now > awakeUntil && now - lastDraw < HEARTBEAT_MS) return;
   lastDraw = now;
   renderer.render(scene, camera);
@@ -303,6 +416,10 @@ function log(msg, cls = '') {
   // the app is busy. Only a run: an upload or an export leaves the button
   // alone, because neither is something the button started.
   if (activeRun) setWorking(msg);
+  $('busytext').textContent = msg.trim();
+  // With nothing loaded the panel is not where anybody is looking, so a file
+  // that would not open says so on the card that asked for it.
+  if (!state.order.length) $('dropmsg').textContent = cls === 'e' ? msg : '';
 }
 
 /** The generate button's label while it is running. The trailing ellipsis the
@@ -342,6 +459,7 @@ async function loadSTL(m, url, kind, signal) {
   geom.computeVertexNormals();
 
   const mesh = new THREE.Mesh(geom, kind === 'model' ? MAT.model : MAT.supports);
+  mesh.castShadow = true;
   if (kind === 'model') {
     if (m.modelMesh) { m.group.remove(m.modelMesh); m.modelMesh.geometry.dispose(); }
     m.modelMesh = mesh;
@@ -372,26 +490,32 @@ async function loadSTL(m, url, kind, signal) {
   return mesh;
 }
 
-/** How big to draw the bed, given a model that has to fit on it. Separate from
- *  framing on purpose: a model twice the size of the grid has to make the grid
- *  bigger whether or not anybody wants the camera moved, and those two used to
- *  be one function, which is why sizing the bed cost a camera jump. */
+/** How big the mat has to be for what is standing on it. Separate from framing
+ *  on purpose: a model twice the size of the mat has to make the mat bigger
+ *  whether or not anybody wants the camera moved. */
 function fitPlate(m) {
   if (!m?.modelMesh) return;
-  const box = new THREE.Box3().setFromObject(m.modelMesh);
-  const r = Math.max(box.getSize(new THREE.Vector3()).length(), 10);
-  const g = Math.max(60, Math.ceil(r / 20) * 20 * 2);
-  // Only ever outward. Several models share one bed, so sizing it to the model
-  // that happened to arrive last would shrink it back under a bigger one.
-  if (g / 240 > grid.scale.x) {
-    grid.scale.setScalar(g / 240);
-    plate.scale.setScalar(g / 240);
-    axes.scale.setScalar(Math.max(1, g / 240));
-  }
+  // Everything on the plate, not just the model that arrived last: they share
+  // it, and they are laid out side by side rather than on the middle.
+  const all = plateBounds();
+  const reach = Math.max(-all.min.x, all.max.x, -all.min.y, all.max.y);
+  const size = Math.max(MAT_MIN, Math.ceil((reach * 2 + 24) / MAT_STEP) * MAT_STEP);
+  // Only ever outward: a mat that shrank back when a model was moved inward
+  // would make every other model look as if it had moved too.
+  if (size > matSize) buildMat(size);
   // Same rule for the clip planes, and for the same reason: a big model added
   // to a scene framed on a small one would otherwise be clipped away, and
   // fixing that by reframing is precisely what this is here to avoid.
+  const r = Math.max(all.getSize(new THREE.Vector3()).length(), 10);
   if (r * 40 > camera.far) { camera.far = r * 40; camera.updateProjectionMatrix(); }
+}
+
+/** The box round every loaded model, down to the plate they stand over. */
+function plateBounds() {
+  const box = new THREE.Box3();
+  for (const m of state.models.values()) if (m.modelMesh) box.expandByObject(m.modelMesh);
+  if (!box.isEmpty()) box.min.z = Math.min(box.min.z, 0);
+  return box;
 }
 
 /** Point the camera at this model.
@@ -402,22 +526,86 @@ function fitPlate(m) {
  *  selecting another model and on committing a rotation, both of which are
  *  judged by eye against the view you just set up. So this is called on the
  *  first model of a session and nowhere else: there is nothing on screen then,
- *  and no view of it to lose. */
+ *  and no view of it to lose. Moving it on request is what the camera buttons
+ *  are for — see lookFrom. */
 function frameModel(m) {
   if (!m?.modelMesh) return;
-  wake();
-  const box = new THREE.Box3().setFromObject(m.modelMesh);
+  fitPlate(m);
+  lookFrom(new THREE.Vector3(.75, -.95, .6), true);
+}
+
+//
+// The camera buttons. Automatic reframing is ruled out above, which left no way
+// back at all from a view that had been orbited or zoomed into a corner; these
+// are the way back, and they only ever move the camera because they were asked.
+//
+const VIEWS = {
+  front: [0, -1, .12],
+  side: [1, 0, .12],
+  // Not quite straight down: with Z up, dead vertical is the pole, where which
+  // way is up is anybody's guess.
+  top: [0, -.001, 1],
+};
+
+/** Look at everything on the plate from `dir`, from as far away as it takes. */
+function lookFrom(dir, atOnce = false) {
+  const box = plateBounds();
+  if (box.isEmpty()) return;
+  // Room for the bases, which stand out past the model they are under.
+  box.expandByVector(new THREE.Vector3(4, 4, 0));
   const center = box.getCenter(new THREE.Vector3());
   const r = Math.max(box.getSize(new THREE.Vector3()).length(), 10);
-
-  controls.target.copy(center);
-  camera.position.copy(center).add(new THREE.Vector3(r * 0.75, -r * 0.95, r * 0.6));
+  // Back off until the furthest-out corner of the box is inside the frame. Per
+  // corner rather than by a sphere round the lot: a row of models is long and
+  // low, and a sphere round one of those is mostly air.
+  const back = dir.clone().normalize();
+  const right = new THREE.Vector3().crossVectors(camera.up, back).normalize();
+  const up = new THREE.Vector3().crossVectors(back, right);
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), tanH = tanV * camera.aspect;
+  let far = 0;
+  for (let i = 0; i < 8; i++) {
+    const c = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y,
+                                i & 4 ? box.max.z : box.min.z).sub(center);
+    far = Math.max(far, c.dot(back) + Math.max(Math.abs(c.dot(right)) / tanH, Math.abs(c.dot(up)) / tanV));
+  }
+  // The strips along the top and bottom of the canvas are in front of it.
+  const to = center.clone().add(back.multiplyScalar(far * 1.12));
   camera.near = r / 200;
-  camera.far = r * 40;
+  camera.far = Math.max(r * 40, matSize * 6);
   camera.updateProjectionMatrix();
-  controls.update();
-  fitPlate(m);
+  wake();
+  if (atOnce || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    flight = null;
+    controls.target.copy(center);
+    camera.position.copy(to);
+    controls.update();
+    return;
+  }
+  flight = { t0: performance.now(), from: camera.position.clone(), to,
+             aim0: controls.target.clone(), aim: center };
 }
+
+/** One step of a camera move. True while there is one. */
+function fly(now) {
+  if (!flight) return false;
+  const t = Math.min((now - flight.t0) / 260, 1), e = 1 - (1 - t) ** 3;
+  controls.target.lerpVectors(flight.aim0, flight.aim, e);
+  // Round the target rather than straight at it, or going from one side to the
+  // other would pass through the model.
+  const a = flight.from.clone().sub(flight.aim0), b = flight.to.clone().sub(flight.aim);
+  const len = THREE.MathUtils.lerp(a.length(), b.length(), e);
+  camera.position.copy(a.lerp(b, e).setLength(len)).add(controls.target);
+  if (t === 1) flight = null;
+  return true;
+}
+// Taking hold of the view ends the move: it is the user's camera.
+for (const ev of ['pointerdown', 'wheel']) canvas.addEventListener(ev, () => { flight = null; }, { passive: true });
+
+document.querySelectorAll('[data-view]').forEach((b) => {
+  b.onclick = () => lookFrom(b.dataset.view === 'fit'
+    ? camera.position.clone().sub(controls.target)
+    : new THREE.Vector3(...VIEWS[b.dataset.view]));
+});
 
 /** Where in the scene a freshly uploaded model's group should sit so it does
  *  not land on top of the ones already there. Purely a display offset — every
@@ -489,7 +677,7 @@ function rebuildMarkers(m) {
  *  That distinction stays exactly as it was — it just now applies to a
  *  scaffold that is on screen rather than one that was hidden. */
 function applyVisibility() {
-  wake();
+  sceneChanged();
   for (const m of state.models.values()) {
     const isActive = m.sid === state.activeSid;
     if (m.modelMesh) {
@@ -721,6 +909,7 @@ function syncSliders(p) {
   if (p.parenting != null) $('parenting').value = p.parenting;
   showSliderValues();
   markDrift();
+  paintAnatomy();
 }
 
 /** Put the current model's last-applied rotation into the readout boxes —
@@ -752,12 +941,18 @@ const VALUE_IDS = ['tip', 'shaft', 'spacing', 'overhang', 'lean', 'parenting', '
                    'braceangle', 'braceheadroom', 'bracespacing', 'bracestart'];
 const ROTATION_IDS = ['rotx', 'roty', 'rotz'];
 
+/** Where along its track a slider has `v`, 0 to 1. */
+function fraction(s, v) {
+  return Math.min(Math.max((v - s.min) / (s.max - s.min), 0), 1).toFixed(4);
+}
+
 /** Put the slider's value in its box — unless the box is the thing being typed
  *  in, in which case leave what is half-typed alone. `was` rides along as the
  *  last value the app actually acted on, which is what a typed value has to
  *  differ from to be worth re-running. */
 function showValue(id) {
-  const box = $(id + '_v');
+  const s = $(id), box = $(id + '_v');
+  s.style.setProperty('--p', fraction(s, +s.value));
   if (box === document.activeElement) return;
   box.value = (+$(id).value).toFixed(DECIMALS[id]);
   box.dataset.was = $(id).value;
@@ -816,7 +1011,12 @@ function bindValueBox(id) {
   // While typing, the slider follows along — but nothing re-runs until commit.
   box.addEventListener('input', () => {
     const v = parseFloat(box.value);
-    if (Number.isFinite(v) && v >= +s.min && v <= +s.max) { s.step = 'any'; s.value = v; }
+    if (Number.isFinite(v) && v >= +s.min && v <= +s.max) {
+      s.step = 'any';
+      s.value = v;
+      s.style.setProperty('--p', fraction(s, v));
+      paintAnatomy();
+    }
   });
   box.addEventListener('change', () => commitTyped(id));
   box.addEventListener('blur', () => commitTyped(id));
@@ -964,6 +1164,7 @@ function refreshGizmo() {
   const m = active();
   if (gizmoMode === 'rotate' && m?.modelMesh) buildGizmo(m); else disposeGizmo();
   $('gizmoPanel').hidden = !(gizmoMode === 'rotate' && m);
+  paintHint();
 }
 
 /** The two top-left mode buttons — mutually exclusive, Bambu-style: turning
@@ -1006,24 +1207,96 @@ function markStaleOn(m, scope) {
 
 function markStale(scope) { markStaleOn(active(), scope); }
 
-/** The list of model chips in the panel, and the workspace header. Hidden
- *  until a second model exists — with only one, a strip of one chip is noise
- *  the sidebar already covers with the filename readout. */
+/** The list of what is on the mat, top left. There from the first model on, one
+ *  row each, because it is also where a model's own facts are written and where
+ *  the next one is added from. */
 function renderModelChips() {
+  document.body.classList.toggle('empty', !state.order.length);
   const box = $('modelChips');
   box.innerHTML = '';
-  $('modelsSection').hidden = state.order.length < 2;
   for (const sid of state.order) {
     const m = state.models.get(sid);
     if (!m) continue;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'chip' + (sid === state.activeSid ? ' on' : '');
-    btn.textContent = m.name || 'model';
-    btn.title = `switch to ${m.name || 'this model'}`;
-    btn.addEventListener('click', () => switchModel(sid));
-    box.appendChild(btn);
+    const row = document.createElement('div');
+    row.className = 'mrow' + (sid === state.activeSid ? ' on' : '');
+
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'pick';
+    pick.title = filenameText(m);
+    if (sid === state.activeSid) pick.setAttribute('aria-current', 'true');
+    const name = document.createElement('b');
+    name.textContent = m.name || 'model';
+    const facts = document.createElement('small');
+    facts.dataset.sid = sid;
+    pick.append(name, facts);
+    pick.addEventListener('click', () => switchModel(sid));
+
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'plain rm';
+    rm.title = 'Take this model off the mat';
+    rm.setAttribute('aria-label', `Remove ${m.name || 'model'}`);
+    rm.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
+    rm.addEventListener('click', () => removeModel(sid));
+
+    row.append(pick, rm);
+    box.appendChild(row);
   }
+  paintModelFacts();
+}
+
+/** The second line of each row: what the model is, or that its supports no
+ *  longer answer to its dials. Separate from the rows themselves so that a dial
+ *  moving does not rebuild a button somebody has focus on. */
+function paintModelFacts() {
+  for (const el of document.querySelectorAll('#modelChips small')) {
+    const m = state.models.get(el.dataset.sid);
+    if (!m) continue;
+    const size = m.summary.size.map((v) => v.toFixed(1)).join(' × ') + ' mm';
+    el.textContent = !m.lastBuild ? 'no supports yet' : m.stale !== null ? 'supports out of date' : size;
+  }
+}
+
+/** Take a model off the plate.
+ *
+ *  Only this tab's copy goes. The server keeps a bounded number of sessions and
+ *  drops the oldest itself, so there is nothing there to clean up, and no stage
+ *  ever looks at a model that is not in `state.order`. */
+async function removeModel(sid) {
+  const m = state.models.get(sid);
+  if (!m || state.busy) return;
+  // The file is still on disk; hand-placed contacts are the only thing here
+  // that cannot be had back by dropping it again.
+  if (m.history.length && !confirm(`Remove ${m.name}? The contact points you edited by hand go with it.`)) return;
+
+  if (sid === state.activeSid) disposeGizmo();
+  clearOverhangOverlay(m);
+  for (const mesh of [m.modelMesh, m.supportMesh, ...m.markers]) mesh?.geometry.dispose();
+  world.remove(m.group);
+  state.models.delete(sid);
+  const at = state.order.indexOf(sid);
+  state.order.splice(at, 1);
+  // Room freed at the right-hand end is room for the next one.
+  state.layoutRight = state.order.length ? plateBounds().max.x : 0;
+  sceneChanged();
+
+  if (sid === state.activeSid) {
+    // Nothing is active for a moment, so switchModel does not file this
+    // model's dials on the one it is about to select.
+    state.activeSid = null;
+    const next = state.order[Math.min(at, state.order.length - 1)];
+    if (next) await switchModel(next);
+    else {
+      if (gizmoMode) setGizmoMode(gizmoMode);
+      $('resetpoints').disabled = $('undo').disabled = $('download').disabled = $('asloaded').disabled = true;
+      $('drop').classList.remove('hide');
+    }
+  }
+  log(`removed ${m.name}`);
+  renderModelChips();
+  renderStats();
+  paintGenerate();
 }
 
 function filenameText(m) {
@@ -1052,7 +1325,6 @@ async function switchModel(sid) {
   captureSettings();
 
   state.activeSid = sid;
-  $('filename').textContent = filenameText(m);
   $('asloaded').disabled = false;
   syncRotation(m);
   // Its own dials. `settings` wins where the two disagree — it is where a dial
@@ -1079,7 +1351,7 @@ async function switchModel(sid) {
   // hide it, if the new active model has no mesh yet).
   refreshGizmo();
   rebuildMarkers(m);
-  $('resetpoints').disabled = !m.history.length;
+  $('resetpoints').disabled = $('undo').disabled = !m.history.length;
   renderStats();
   $('download').disabled = !m.supportMesh;
   paintGenerate();
@@ -1134,7 +1406,6 @@ async function upload(file) {
     state.order.push(sid);
     state.activeSid = sid;
 
-    $('filename').textContent = filenameText(m);
     if (!m.summary.watertight) log('mesh is not watertight; results may be rough', 'w');
     $('drop').classList.add('hide');
     $('asloaded').disabled = false;
@@ -1157,6 +1428,9 @@ async function upload(file) {
     log('using the pose from the file', 'g');
   } catch (err) {
     log(`error: ${err.message}`, 'e');
+    // A file dragged in over loaded models put the card up; one that would not
+    // open has to take it down again.
+    if (state.order.length) $('drop').classList.add('hide');
     busy(false);
     return;
   }
@@ -1193,7 +1467,7 @@ function clearBuild(m) {
   // switchModel, which falls back to this whenever there is nothing fresher.
   m.lastBuild = null;
   if (m.sid === state.activeSid) {
-    $('resetpoints').disabled = true;
+    $('resetpoints').disabled = $('undo').disabled = true;
     $('download').disabled = true;
   }
   // Not just this model's line: the plate's totals no longer include it either.
@@ -1260,7 +1534,7 @@ function absorbPoints(m, r) {
   m.history = [];
   m.size = r.size || null;
   m.overhangArea = r.overhang_area ?? null;
-  if (m.sid === state.activeSid) $('resetpoints').disabled = true;
+  if (m.sid === state.activeSid) $('resetpoints').disabled = $('undo').disabled = true;
   rebuildMarkers(m);
   const forced = m.points.filter(p => p.forced).length;
   log(stage(`${m.points.length} points (${forced} mandatory) in ${r.elapsed.toFixed(2)}s`), 'g');
@@ -1365,25 +1639,24 @@ const DENSITY = 1.24;
  *  model: what came out of the press as a whole, which is the number somebody
  *  about to spend filament on it actually wants. Per-model detail stays where
  *  it can be attributed; the total stays where it cannot mislead. */
-function statLines(m, r) {
-  const bits = [`<b>${r.points}</b> supports &middot; <b>${r.braces}</b> links`,
-                `<b>${r.faces.toLocaleString()}</b> triangles`];
-
-  if (m.size) {
-    bits.push(`<b>${m.size.map(v => v.toFixed(1)).join(' × ')}</b> mm`);
-  }
-  if (m.overhangArea != null) {
-    bits.push(`<b>${(m.overhangArea / 100).toFixed(1)}</b> cm&sup2; overhang`);
-  }
+function statBlock(m, r) {
+  const cells = [`<b>${r.points}</b> supports`, `<b>${r.braces}</b> cross-links`];
+  if (m.size) cells.push(`<b>${m.size.map(v => v.toFixed(1)).join(' × ')}</b> mm`);
+  if (m.overhangArea != null) cells.push(`<b>${(m.overhangArea / 100).toFixed(1)}</b> cm&sup2; overhang`);
   if (m.volume) {
     const grams = (m.volume / 1000) * DENSITY;
-    bits.push(`under <b>${grams.toFixed(1)}</b> g of support`);
+    cells.push(`under <b>${grams.toFixed(1)}</b> g of support`);
   }
+  cells.push(`<b>${r.faces.toLocaleString()}</b> triangles`);
+  let html = `<div class="grid">${cells.map((c) => `<span>${c}</span>`).join('')}</div>`;
   if (r.dropped) {
-    bits.push(`<span style="color:var(--err)"><b>${r.dropped}</b> unsupported ` +
-              `&mdash; shown in solid red</span>`);
+    // The red markers are a layer that is off by default, so naming them is not
+    // enough: this used to say "shown in solid red" with nothing red on screen.
+    html += `<div class="bad"><i class="sw dot" style="--c:var(--c-dropped)"></i>` +
+            `<span><b>${r.dropped}</b> contacts nothing could reach</span>` +
+            (show.points ? '' : '<button type="button" id="showdropped">Show them</button>') + '</div>';
   }
-  return bits;
+  return html;
 }
 
 /** Everything the stats block says: the active model's own figures, plus the
@@ -1392,25 +1665,22 @@ function statLines(m, r) {
  *  with anything by hand. */
 function renderStats() {
   const m = active();
-  const bits = m?.lastBuild ? statLines(m, m.lastBuild) : [];
-
-  // The `.all` span is a block with a rule over it, so it is appended rather
-  // than joined — a <br> in front of it would show as a second gap.
-  let html = bits.join('<br>');
+  let html = m?.lastBuild ? statBlock(m, m.lastBuild) : '';
 
   const built = state.order.map(sid => state.models.get(sid)).filter(x => x?.lastBuild);
   if (state.order.length > 1 && built.length) {
     const sum = (f) => built.reduce((t, x) => t + (f(x) || 0), 0);
     const grams = (sum(x => x.volume) / 1000) * DENSITY;
     const dropped = sum(x => x.lastBuild.dropped);
-    let line = `<span class="all">${built.length} of ${state.order.length} models built &middot; ` +
-      `<b>${sum(x => x.lastBuild.points)}</b> supports &middot; ` +
+    let line = `<span class="all">Whole mat, ${built.length} of ${state.order.length} models built: ` +
+      `<b>${sum(x => x.lastBuild.points)}</b> supports, ` +
       `<b>${sum(x => x.lastBuild.faces).toLocaleString()}</b> triangles`;
-    if (grams > 0) line += ` &middot; under <b>${grams.toFixed(1)}</b> g`;
-    if (dropped) line += ` &middot; <b>${dropped}</b> unsupported`;
+    if (grams > 0) line += `, under <b>${grams.toFixed(1)}</b> g`;
+    if (dropped) line += `, <b>${dropped}</b> unsupported`;
     html += line + '</span>';
   }
-  $('stats').innerHTML = html || '&mdash;';
+  $('stats').innerHTML = html || (state.order.length
+    ? 'No supports yet for this model.' : 'Load a model to see what its supports come to.');
 }
 
 /** The lift is a translation in Z and nothing else, so the mesh on screen can
@@ -1427,6 +1697,7 @@ function previewLift() {
     // logic of its own — it just has to ride along, or it visibly separates
     // from the surface it is supposed to be painted on.
     if (m.overhangMesh) m.overhangMesh.position.z = m.modelMesh.position.z;
+    sceneChanged();
   }
 }
 
@@ -1587,9 +1858,10 @@ function stopRun() {
   return running ?? Promise.resolve();
 }
 
-const TIP_IDLE = 'Generate the supports for every model using this button';
-const TIP_RUNNING = 'click to stop support generating';
-const TIP_STOPPING = 'stopping — the stage already running has to finish';
+const TIP_STALE = 'Something changed since these supports were built. Builds every model on the mat (G)';
+const TIP_IDLE = 'The supports match the settings. Press to build every model again (G)';
+const TIP_RUNNING = 'Press again to stop';
+const TIP_STOPPING = 'Stopping. The step already running has to finish first';
 
 /** Everything the button says about itself, in one place: whether it can be
  *  pressed, whether the view a press would replace is out of date, and which of
@@ -1604,8 +1876,10 @@ function paintGenerate() {
   b.disabled = !state.order.length || (state.busy && !activeRun) || !!activeRun?.stop;
   b.classList.toggle('running', !!activeRun);
   b.classList.toggle('stale', !activeRun && anyStale);
-  if (!activeRun) $('genlabel').textContent = 'generate';
-  $('gentip').textContent = activeRun ? (activeRun.stop ? TIP_STOPPING : TIP_RUNNING) : TIP_IDLE;
+  if (!activeRun) $('genlabel').textContent = 'Generate supports';
+  $('gentip').textContent = activeRun ? (activeRun.stop ? TIP_STOPPING : TIP_RUNNING)
+    : !state.order.length ? 'Load a model first' : anyStale ? TIP_STALE : TIP_IDLE;
+  paintModelFacts();
 }
 
 $('generate').addEventListener('click', generate);
@@ -1613,26 +1887,56 @@ $('generate').addEventListener('click', generate);
 // ------------------------------------------------------------------ panel
 
 //
-// The sections of dials fold away, and which ones are open is remembered — the
-// panel you left is the panel you come back to. A first visit gets them all
-// shut, which is the whole point: ten headings you can read at a glance rather
-// than a hundred-row scroll.
+// The settings are a drawing of a support, and its parts are the tabs. Which
+// part was last open is remembered — the panel you left is the panel you come
+// back to. See anatomy.js for the drawing itself.
 //
-const FOLDS_KEY = 'rsupport.folds';
+const PART_KEY = 'rsupport.part';
+let part = 'contacts';
+let partPeek = null;    // the tab under the pointer, picked out while it is there
 
-function readFolds() {
-  try { return new Set(JSON.parse(localStorage.getItem(FOLDS_KEY) || '[]')); }
-  catch { return new Set(); }
+function paintAnatomy() {
+  const v = {};
+  for (const id of VALUE_IDS) v[id] = +$(id).value;
+  v.braces = $('braces').checked;
+  v.tipstyle = $('tipstyle').value;
+  drawAnatomy($('drawing'), v, partPeek ?? part);
 }
 
-const openFolds = readFolds();
-document.querySelectorAll('details.fold').forEach((d) => {
-  d.open = openFolds.has(d.dataset.fold);
-  d.addEventListener('toggle', () => {
-    if (d.open) openFolds.add(d.dataset.fold); else openFolds.delete(d.dataset.fold);
-    try { localStorage.setItem(FOLDS_KEY, JSON.stringify([...openFolds])); } catch { /* private mode */ }
-    hideHelp();
-  });
+function selectPart(next, focus = false) {
+  if (!PARTS.includes(next)) next = 'contacts';
+  part = next;
+  partPeek = null;
+  for (const p of PARTS) {
+    const tab = $('tab-' + p), on = p === part;
+    tab.setAttribute('aria-selected', String(on));
+    tab.tabIndex = on ? 0 : -1;
+    $('part-' + p).hidden = !on;
+    if (on && focus) tab.focus();
+  }
+  hideHelp();
+  paintAnatomy();
+  try { localStorage.setItem(PART_KEY, part); } catch { /* private mode */ }
+}
+
+for (const p of PARTS) {
+  const tab = $('tab-' + p);
+  tab.addEventListener('click', () => selectPart(p));
+  tab.addEventListener('pointerenter', () => { partPeek = p; paintAnatomy(); });
+}
+$('parts').addEventListener('pointerleave', () => { partPeek = null; paintAnatomy(); });
+$('parts').addEventListener('keydown', (e) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const at = e.key === 'Home' ? 0 : e.key === 'End' ? PARTS.length - 1
+    : step ? (PARTS.indexOf(part) + step + PARTS.length) % PARTS.length : null;
+  if (at === null) return;
+  e.preventDefault();
+  selectPart(PARTS[at], true);
+});
+new ResizeObserver(paintAnatomy).observe($('drawing'));
+$('drawing').addEventListener('click', (e) => {
+  const hit = e.target.closest('[data-part]');
+  if (hit) selectPart(hit.dataset.part);
 });
 
 //
@@ -1649,6 +1953,7 @@ document.body.appendChild(help);
 let helpRow = null;
 
 function hideHelp() {
+  if (!helpRow) return;
   helpRow = null;
   help.classList.remove('on');
 }
@@ -1687,14 +1992,16 @@ function showHelp(row) {
 
 const panelEl = $('panel');
 panelEl.addEventListener('pointerover', (e) => {
-  const row = e.target.closest('.row[data-help]');
+  // The name of the dial explains it, not the whole row: a bubble that comes up
+  // over the model every time a slider is reached for is in the way.
+  const row = e.target.closest('.row[data-help] > label')?.parentNode;
   if (row) showHelp(row); else hideHelp();
 });
 panelEl.addEventListener('pointerleave', hideHelp);
 // Tabbing through the panel is the same journey without a mouse.
 panelEl.addEventListener('focusin', (e) => {
   const row = e.target.closest('.row[data-help]');
-  if (row) showHelp(row);
+  if (row && e.target.matches(':focus-visible')) showHelp(row);
 });
 panelEl.addEventListener('focusout', (e) => {
   if (!e.relatedTarget || !e.relatedTarget.closest('.row[data-help]')) hideHelp();
@@ -1719,7 +2026,7 @@ addEventListener('resize', hideHelp);
 function pushHistory(m) {
   m.history.push(m.points.slice());
   if (m.history.length > UNDO_DEPTH) m.history.shift();
-  if (m.sid === state.activeSid) $('resetpoints').disabled = false;
+  if (m.sid === state.activeSid) $('resetpoints').disabled = $('undo').disabled = false;
 }
 
 function undo() {
@@ -1727,6 +2034,7 @@ function undo() {
   if (!m || state.busy || !m.history.length) return;
   m.points = m.history.pop();
   m.dropped = new Set();
+  if (!m.history.length) $('resetpoints').disabled = $('undo').disabled = true;
   rebuildMarkers(m);
   log(`undone — ${m.points.length} points`);
   markStale('geometry');
@@ -1742,6 +2050,7 @@ addEventListener('keydown', (e) => {
     undo();
   }
 });
+$('undo').onclick = undo;
 
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
@@ -1807,6 +2116,7 @@ function previewRotation(m, axis, pivot, deg) {
   const rotatedPivot = pivot.clone().applyQuaternion(q);
   m.modelMesh.position.copy(pivot).sub(rotatedPivot);
   m.modelMesh.quaternion.copy(q);
+  sceneChanged();
   if (m.overhangMesh) {
     m.overhangMesh.position.copy(m.modelMesh.position);
     m.overhangMesh.quaternion.copy(q);
@@ -1892,12 +2202,14 @@ function updateMoveDrag(e) {
   // whichever of the two touched it last.
   moveDrag.m.group.position.x = moveDrag.startX + (point.x - moveDrag.start.x);
   moveDrag.m.group.position.y = moveDrag.startY + (point.y - moveDrag.start.y);
+  sceneChanged();
   // Z is never touched — lift_height on the panel is the only thing that
   // governs it, per CLAUDE.md.
 }
 
 function endMoveDrag() {
   controls.enabled = true;
+  fitPlate(moveDrag.m);
   moveDrag = null;
 }
 
@@ -1929,7 +2241,17 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     raycaster.setFromCamera(ndc, camera);
     const hit = raycaster.intersectObjects(Object.values(gizmoPicks), false)[0];
     setGizmoHover(hit ? hit.object.userData.axis : null);
+    canvas.style.cursor = hit ? 'grab' : '';
+    return;
   }
+  // Same courtesy for a contact: it is a small target, and a click on one takes
+  // it away. Only while they are showing, and never mid-orbit.
+  const m = active();
+  if (show.points && m?.markers.length && !e.buttons && !gizmoMode) {
+    setNdcFromEvent(e);
+    raycaster.setFromCamera(ndc, camera);
+    canvas.style.cursor = raycaster.intersectObjects(m.markers, false).length ? 'pointer' : '';
+  } else canvas.style.cursor = gizmoMode === 'move' ? 'move' : '';
 });
 
 renderer.domElement.addEventListener('pointerup', (e) => {
@@ -2002,6 +2324,28 @@ renderer.domElement.addEventListener('pointercancel', () => {
   downAt = null;
 });
 
+function setLayer(k, on) {
+  show[k] = on;
+  const btn = document.querySelector(`[data-toggle="${k}"]`);
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', String(on));
+  applyVisibility();
+  if (k === 'points') { renderStats(); paintHint(); }
+}
+
+// The stats block is rewritten on every build, so its button is listened for
+// from outside it.
+$('stats').addEventListener('click', (e) => { if (e.target.id === 'showdropped') setLayer('points', true); });
+
+/** One line saying what the pointer does right now, instead of a standing list
+ *  of everything it could ever do. The full list is behind Help. */
+function paintHint() {
+  $('hinttext').textContent = gizmoMode === 'rotate' ? 'Drag a ring to turn the selected model, or type the degrees above'
+    : gizmoMode === 'move' ? 'Drag the selected model across the mat. Its height is the Lift setting'
+    : show.points ? 'Click a contact point to delete it. Shift-click the model to add one'
+    : 'Shift-click the model to add a support' + (state.order.length > 1 ? '. Click another model to select it' : '');
+}
+
 document.querySelectorAll('[data-toggle]').forEach(btn => {
   const k = btn.dataset.toggle;
   // Every other chip is a bare visibility flag; this one has to fetch data
@@ -2012,11 +2356,7 @@ document.querySelectorAll('[data-toggle]').forEach(btn => {
   // keep their own handler instead of the bare show[] flip below.
   if (k === 'rotatemode') { btn.onclick = () => setGizmoMode('rotate'); return; }
   if (k === 'movemode') { btn.onclick = () => setGizmoMode('move'); return; }
-  btn.onclick = () => {
-    show[k] = !show[k];
-    btn.classList.toggle('on', show[k]);
-    applyVisibility();
-  };
+  btn.onclick = () => setLayer(k, !show[k]);
 });
 
 //
@@ -2037,20 +2377,48 @@ for (const id of ['tip', 'shaft', 'tipstyle', 'plateonly', 'lean', 'parenting',
                   'braceheadroom', 'bracespacing', 'bracestart',
                   'base', 'baseh', 'cone', 'coneh']) DIAL_SCOPE[id] = 'geometry';
 //
-// Which dials belong to which fold, so a section can say that its own contents
-// have wandered from the preset. The mapping is here rather than in the markup
+// Which dials belong to which part of the drawing, and what the server calls
+// each, so a part can say that its own contents have wandered from the preset. The mapping is here rather than in the markup
 // because the override names are here too — one list to keep in step, not two.
 //
-const FOLD_KEYS = {
-  model:      ['lift_height'],
-  structure:  ['parenting', 'strut_lean_deg'],
-  supports:   ['tip_diameter', 'shaft_lower_diameter', 'support_spacing',
-               'overhang_angle_deg', 'tip_style', 'plate_only'],
-  crosslinks: ['brace_enabled', 'brace_diameter', 'brace_max_span', 'brace_angle_deg',
-               'brace_headroom', 'brace_interval', 'brace_start_height'],
-  base:       ['foot_diameter', 'foot_height'],
-  joincone:   ['join_cone_diameter', 'join_cone_height'],
+const PART_KEYS = {
+  contacts: { spacing: 'support_spacing', overhang: 'overhang_angle_deg' },
+  tips:     { tip: 'tip_diameter', tipstyle: 'tip_style' },
+  arms:     { parenting: 'parenting', lean: 'strut_lean_deg' },
+  links:    { braces: 'brace_enabled', bracethick: 'brace_diameter', bracespan: 'brace_max_span',
+              braceangle: 'brace_angle_deg', bracespacing: 'brace_interval',
+              bracestart: 'brace_start_height', braceheadroom: 'brace_headroom' },
+  shafts:   { shaft: 'shaft_lower_diameter', plateonly: 'plate_only' },
+  cone:     { cone: 'join_cone_diameter', coneh: 'join_cone_height' },
+  base:     { base: 'foot_diameter', baseh: 'foot_height' },
+  lift:     { lift: 'lift_height' },
 };
+
+// Every dial gets its own way back, beside it, there only while it is off the
+// preset. Reverting everything to undo one dial costs the other nineteen.
+for (const [id, k] of Object.values(PART_KEYS).flatMap(Object.entries)) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'plain undo1';
+  b.title = 'Back to the preset';
+  b.setAttribute('aria-label', `Put ${$(id).labels[0]?.textContent ?? id} back to the preset`);
+  b.innerHTML = '<svg viewBox="0 0 16 16"><path d="M3.2 6.4A5.2 5.2 0 1 1 3 9.4M3 2.8v3.6h3.6"/></svg>';
+  b.addEventListener('click', () => {
+    const el = $(id), was = baseline()?.[k];
+    if (was === undefined) return;
+    if (el.type === 'checkbox') el.checked = was;
+    else { if (el.type === 'range') el.step = 'any'; el.value = was; }
+    if (VALUE_IDS.includes(id)) showValue(id);
+    // The same event a hand on the dial sends, so this costs what moving it
+    // costs: it marks the view out of date and builds nothing.
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  $(id).closest('.row').appendChild(b);
+}
+
+/** The values the preset select is naming, for the selected model or, before
+ *  there is one, for the panel. */
+function baseline() { return active()?.preset ?? state.presets?.[state.presetName]; }
 
 /** Has this dial been moved off the preset? Slider values are floats that have
  *  been through JSON and a toFixed, so an exact test would report drift that
@@ -2060,19 +2428,27 @@ function differs(a, b) {
   return a !== b;
 }
 
-/** Put a dot on every section that no longer matches the preset the select is
+/** Put a dot on every part that no longer matches the preset the select is
  *  still naming, and offer the way back. Without this the panel simply lies
  *  after the first nudge: it goes on saying "ender3" whatever you do to it. */
 function markDrift() {
-  const m = active();
-  if (!m?.preset) return;
+  const was = baseline();
+  if (!was) return;
   const now = overrides();
   let any = false;
-  for (const [fold, keys] of Object.entries(FOLD_KEYS)) {
-    const off = keys.some(k => m.preset[k] !== undefined && differs(now[k], m.preset[k]));
+  for (const [name, dials] of Object.entries(PART_KEYS)) {
+    let off = false;
+    for (const [id, k] of Object.entries(dials)) {
+      const moved = was[k] !== undefined && differs(now[k], was[k]);
+      off = off || moved;
+      const el = $(id);
+      el.closest('.row').classList.toggle('off', moved);
+      if (el.type === 'range' && was[k] !== undefined) el.style.setProperty('--d', fraction(el, was[k]));
+    }
     any = any || off;
-    const el = document.querySelector(`details.fold[data-fold="${fold}"] .drift`);
-    if (el) el.classList.toggle('on', off);
+    const dot = $('tab-' + name).querySelector('.drift');
+    dot.classList.toggle('on', off);
+    dot.title = off ? 'Changed from the preset' : '';
   }
   $('revert').disabled = !any;
 }
@@ -2117,10 +2493,14 @@ $('panel').addEventListener('change', (e) => {
   // and stops, exactly as markStale does.
   captureSettings();
   markDrift();
+  paintAnatomy();
   if (e.target.id === 'lift') previewLift();
   const scope = DIAL_SCOPE[e.target.id];
   if (scope) markStale(scope);
 });
+// The drawing follows a dial while it is still moving. That is the drawing and
+// nothing else: what is on the canvas waits for the button, as ever.
+$('panel').addEventListener('input', (e) => { if (e.target.id in DIAL_SCOPE) paintAnatomy(); });
 
 // Not a dial: an instruction, and one whose whole point is to throw the hand
 // edits away. Marking the view out of date and waiting would leave the edits on
@@ -2129,6 +2509,16 @@ $('resetpoints').onclick = () => {
   markStale('points');
   generate();
 };
+
+/** Say on the button what is about to land in the downloads folder. */
+function paintDownload() {
+  const kind = $('fmt3mf').checked ? '3MF' : 'STL';
+  $('dllabel').textContent = $('dlsep').checked ? `Download 2 ${kind}s` : `Download ${kind}`;
+}
+for (const id of ['fmt3mf', 'dlsep']) $(id).addEventListener('change', paintDownload);
+paintDownload();
+// A menu that stays open over the panel after you have finished with it.
+addEventListener('pointerdown', (e) => { if (!e.target.closest('#dlmore')) $('dlmore').open = false; });
 
 $('download').onclick = async () => {
   const m = active();
@@ -2158,7 +2548,12 @@ $('download').onclick = async () => {
 
 const drop = $('drop');
 for (const ev of ['dragenter', 'dragover']) {
-  document.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('hide'); drop.classList.add('over'); });
+  document.addEventListener(ev, (e) => {
+    e.preventDefault();
+    drop.classList.remove('hide');
+    drop.classList.add('over');
+    $('droptitle').textContent = state.order.length ? 'Drop to add it to the mat' : 'Drop a model on the mat';
+  });
 }
 document.addEventListener('dragleave', (e) => {
   if (e.relatedTarget) return;
@@ -2168,16 +2563,29 @@ document.addEventListener('dragleave', (e) => {
 document.addEventListener('drop', (e) => {
   e.preventDefault();
   drop.classList.remove('over');
-  const file = e.dataTransfer?.files?.[0];
-  if (file) upload(file); else if (state.activeSid) drop.classList.add('hide');
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (files.length) uploadAll(files); else if (state.activeSid) drop.classList.add('hide');
 });
-drop.addEventListener('click', () => {
+
+/** One after another, each built before the next arrives: both front ends are
+ *  one pipeline behind one store, and the first model of several is worth
+ *  looking at while the rest are still on their way. */
+async function uploadAll(files) {
+  for (const f of files) await upload(f);
+}
+
+function pickFiles() {
   const input = document.createElement('input');
   input.type = 'file';
+  input.multiple = true;
   input.accept = '.stl,.obj,.ply,.3mf,.off';
-  input.onchange = () => input.files[0] && upload(input.files[0]);
+  input.onchange = () => { if (input.files.length) uploadAll([...input.files]); };
   input.click();
-});
+}
+// The whole canvas is the target while it is empty. "Choose a file" is inside
+// it and has no handler of its own: the click carries on up to this one.
+drop.addEventListener('click', pickFiles);
+$('addmodel').onclick = pickFiles;
 
 // A first visit has nothing on the canvas and no way to get anything there
 // without going and finding an STL, which is a poor advertisement for a tool
@@ -2195,62 +2603,68 @@ $('sample').addEventListener('click', async (e) => {
   }
 });
 
-//
-// Stacked on a narrow window there is no canvas corner for the legend to sit
-// in, so it moves into the panel instead of disappearing. It used to be hidden
-// outright below 680px, which took the only explanation of click-to-delete and
-// shift-click-to-add away from the layout where those gestures are hardest to
-// discover.
-//
-const legendHome = $('legend').parentNode;
-const legendSlot = document.createElement('section');
-legendSlot.innerHTML = '<h2>viewport</h2>';
-const stacked = matchMedia('(max-width: 680px)');
-
-function placeLegend() {
-  const legend = $('legend');
-  if (stacked.matches) {
-    if (!legendSlot.parentNode) $('scroll').appendChild(legendSlot);
-    legendSlot.appendChild(legend);
-    legend.classList.add('inpanel');
-  } else {
-    legendHome.appendChild(legend);
-    legend.classList.remove('inpanel');
-    legendSlot.remove();
-  }
-}
-// Both, on purpose. The media query is the one that expresses the intent, but
-// it does not fire under every way a viewport can change size, and a legend
-// stranded in the wrong parent is a layout bug rather than a missed nicety.
-// placeLegend is idempotent, so the duplicate call costs nothing.
-stacked.addEventListener('change', placeLegend);
-addEventListener('resize', placeLegend);
-placeLegend();
+// ---------------------------------------------------------------- the page
 
 //
-// The legend's own fold — open by default (nothing here explains the two new
-// gizmo modes at a glance without it), remembered after that the same way
-// the panel's fold sections already are.
+// Light or dark follows the system until the button is pressed, and after that
+// remembers what was asked for. The scene is not CSS, so it is told.
 //
-const LEGEND_KEY = 'rsupport.legendOpen';
+const THEME_KEY = 'rsupport.theme';
+const night = matchMedia('(prefers-color-scheme: dark)');
 
-function readLegendOpen() {
-  try {
-    const v = localStorage.getItem(LEGEND_KEY);
-    return v === null ? true : v === '1';
-  } catch { return true; }
+function savedTheme() {
+  try { return localStorage.getItem(THEME_KEY); } catch { return null; }
 }
 
-function setLegendOpen(open) {
-  $('legend').classList.toggle('collapsed', !open);
-  $('legendToggle').textContent = open ? 'hide' : 'show';
-  $('legendToggle').setAttribute('aria-expanded', String(open));
-  try { localStorage.setItem(LEGEND_KEY, open ? '1' : '0'); } catch { /* private mode */ }
+function applyTheme() {
+  document.documentElement.dataset.theme = savedTheme() ?? (night.matches ? 'dark' : 'light');
+  scene.background.copy(cssColor('--desk'));
+  buildMat(matSize || MAT_MIN);
 }
+night.addEventListener('change', applyTheme);
+$('theme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  try { localStorage.setItem(THEME_KEY, next); } catch { /* private mode */ }
+  document.documentElement.dataset.theme = next;
+  scene.background.copy(cssColor('--desk'));
+  buildMat(matSize);
+};
+applyTheme();
+// The figures on the mat are drawn, not set, so they have to wait for the
+// typeface; until it lands they are in whatever the system has.
+document.fonts.load('600 38px Archivo').then(() => buildMat(matSize)).catch(() => { /* fallback is fine */ });
 
-let legendOpen = readLegendOpen();
-setLegendOpen(legendOpen);
-$('legendToggle').addEventListener('click', () => { legendOpen = !legendOpen; setLegendOpen(legendOpen); });
+$('helpbtn').onclick = () => $('helpbox').showModal();
+$('helpbox').addEventListener('click', (e) => { if (e.target === $('helpbox')) $('helpbox').close(); });
+
+//
+// One key for each thing done over and over. Bare letters, so they have to stay
+// out of the way of anything that takes typing — and of the select, which uses
+// letters to jump about its own list.
+//
+const KEYS = {
+  g: () => { if (!$('generate').disabled) generate(); },
+  r: () => setGizmoMode('rotate'),
+  m: () => setGizmoMode('move'),
+  f: () => document.querySelector('[data-view="fit"]').click(),
+  '?': () => $('helpbox').showModal(),
+  escape: () => { if (gizmoMode) setGizmoMode(gizmoMode); },
+};
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('helpbox').open) return;
+  if (e.target.closest?.('select, input[type=number]')) return;
+  const k = e.key.toLowerCase();
+  if (!Object.hasOwn(KEYS, k) || (k !== '?' && !state.order.length)) return;
+  e.preventDefault();
+  KEYS[k]();
+});
+
+let savedPart = null;
+try { savedPart = localStorage.getItem(PART_KEY); } catch { /* private mode */ }
+selectPart(savedPart ?? 'contacts');
+renderStats();
+paintGenerate();
+paintHint();
 
 // ---------------------------------------------------------------- startup
 
@@ -2269,7 +2683,7 @@ $('legendToggle').addEventListener('click', () => { legendOpen = !legendOpen; se
       });
       await warmUp();
       stop();
-      log('ready — drop an STL to begin');
+      log('Ready');
       busy(false);
     }
 
@@ -2287,6 +2701,7 @@ $('legendToggle').addEventListener('click', () => { legendOpen = !legendOpen; se
     // very first upload's stage-2 call sends sensible overrides rather than
     // whatever the bare HTML attributes happened to default to.
     syncSliders(presets[def]);
+    markDrift();
   } catch (err) {
     busy(false);
     log(isServerless

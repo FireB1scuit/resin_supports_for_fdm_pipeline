@@ -23,12 +23,12 @@ the default lift:
 ==============  ========================  ==========================
 scene           drops (polygon → raster)  build (polygon → raster)
 ==============  ========================  ==========================
-mini_0.2        2 → 3                     0.32s → 0.56s
+mini_0.2        0 → 0                     0.24s → 0.53s
 mini_0.25       1 → 1                     0.29s → 0.40s
 mini_0.4        0 → 0                     0.21s → 0.24s
 mini_0.2_dense  9 → 6                     0.66s → 0.90s
-lifted          0 → 0                     0.30s → 0.57s
-templar         12 → 12                   0.53s → 0.49s
+lifted          0 → 0                     0.28s → 0.56s
+templar         12 → 10                   0.42s → 0.46s
 ==============  ========================  ==========================
 
 Violations are 0 under both: every difference lands on *dropped contacts*, the

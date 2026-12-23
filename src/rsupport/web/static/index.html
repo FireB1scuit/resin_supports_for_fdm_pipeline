@@ -5,902 +5,847 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>resin supports for FDM</title>
 <style>
-  /* Two rules decide every colour here.
+  /* What decides the colours here.
 
-     One: a hue in the viewport means exactly one thing. Grey is the model,
-     orange is a support, cyan is a contact you can grab, red is a failure. The
-     panel used to spend orange on buttons and sliders as well, so the eye
-     bounced between the Download button and the scaffold; and red used to mean
-     both "normal contact point" and "could not be supported", which is why the
-     legend needed two shades of it to explain itself.
-
-     Two: the chrome is therefore neutral. The only saturated colour left in
-     the panel is the focus ring, so anything coloured on screen is carrying
+     A hue means exactly one thing, on the canvas and in the panel alike. Grey
+     is the model, orange is a support, cyan is a contact you can grab, red is a
+     failure, and green is the plate — plus the one button that puts something on
+     it. Everything else is neutral, so anything coloured is carrying
      information.
 
-     There is exactly one exemption from rule one, granted deliberately and on
-     request: the rotation gizmo's rings are the standard X=red / Y=green /
-     Z=blue axis convention. See --c-gizmo-* below for why that trade is
-     affordable — it turns on the gizmo being a transient modal overlay rather
-     than something on screen while a support colour is being read. Nothing
-     else gets to reuse a hue, and this one does not extend past the gizmo. */
+     The plate is a cutting mat because that is what is on the desk of everybody
+     this is for, and because a mat is already a ruled, numbered surface: its
+     figures are real millimetres, so a model says how big it is by standing
+     there.
+
+     There is one exemption, granted deliberately and on request: the rotation
+     rings are the standard X=red / Y=green / Z=blue. That convention is what
+     every CAD and slicer user already reads without being told, and it is
+     affordable because the rings are a transient overlay that exists only while
+     the rotate tool is on. Do not "fix" it back, and do not extend it. */
+  @font-face {
+    font-family: Archivo; src: url("./archivo.woff2") format("woff2");
+    font-weight: 400 700; font-stretch: 88% 112%; font-display: swap;
+  }
   :root {
-    --bg: #0f1115;
-    --panel: #16181d;
-    --panel-2: #1f232a;
-    --line: #2b303a;
-    --line-2: #3a4150;      /* hover borders, major grid */
-    --text: #e7eaee;
-    --dim: #8e96a2;
-    --control: #c9d1dc;     /* slider fill, checkbox tick */
-    --focus: #7fb2e6;
-    --ok: #5fd39a;
-    --warn: #e3b341;
-    --err: #f0655f;
+    color-scheme: light;
+    --desk: #cfd4d1;          /* the scene behind the mat */
+    --sheet: #f5f7f6;         /* panel and cards */
+    --well: #e4e9e6;          /* number boxes, selects */
+    --rule: #c8d0cc;
+    --rule-2: #8d9994;        /* hover borders, slider track */
+    --ink: #17201d;
+    --ink-2: #51605a;
+    --go: #1d5a4c;            /* the plate's green, as a button */
+    --go-ink: #ffffff;
+    --focus: #1668c7;
+    --ok: #1d6b4a;
+    --warn: #855400;
+    --err: #c0261c;
+    --shade: 0 1px 2px rgba(18,32,27,.16), 0 6px 18px rgba(18,32,27,.12);
 
-    /* Mirrored from MAT in app.js. Kept here as well so the legend and the
-       geometry cannot drift apart without somebody noticing. */
-    --c-model: #7f8794;
-    --c-support: #f2802e;
-    --c-point: #35d6ff;
+    --mat: #1f5548;
+    --mat-line: #34705f;
+    --mat-line-2: #5d9a86;
+    --mat-ink: #a9d3c1;
+
+    /* Mirrored from MAT in app.js, so the layer buttons and the geometry cannot
+       drift apart without somebody noticing. */
+    --c-model: #8b939c;
+    --c-support: #ee7623;
+    --c-point: #1fbfe8;
     --c-dropped: #ff3b30;
-
-    /* Mirrored from GIZMO_COLOR in app.js, same reason.
-
-       THE ONE DELIBERATE EXCEPTION to rule one above, and it was asked for
-       explicitly. These used to be violet/lime/indigo precisely so that no
-       gizmo ring would spend a hue the viewport has already promised to a
-       meaning — red in particular says "nothing could support this". They are
-       now the standard X=red / Y=green / Z=blue axis convention instead,
-       because that convention is not decoration: it is the one every CAD and
-       slicer user already reads without being told, and a ring you have to
-       decode before you dare drag it is worse than a hue collision.
-
-       What makes the exception affordable is that the gizmo is a transient
-       modal overlay. It exists only while rotation mode is on, it is torn down
-       the moment that mode is off (see refreshGizmo in app.js), and nobody is
-       reading a support-colour decision — is that contact red? — in the same
-       breath as turning the model. Axis legibility beat palette purity here,
-       for this one control, on purpose. Do not "fix" it back.
-
-       X is left at pure red on purpose: it reads as the axis convention at a
-       glance and it is *further* from the softer red a dropped contact is
-       drawn in (--c-dropped) than a toned-down red would have been. Z is
-       lifted off pure #0000ff only because pure blue on a near-black canvas is
-       barely visible — same hue, not a dodge around the convention. */
+    /* Mirrored from GIZMO_COLOR in app.js. See the exemption above. */
     --c-gizmo-x: #ff0000;
     --c-gizmo-y: #00d43f;
     --c-gizmo-z: #3b7bff;
+    --tape: #f2c200;
   }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
+  :root[data-theme=dark] {
+    color-scheme: dark;
+    --desk: #272d2b;
+    --sheet: #323937;
+    --well: #232927;
+    --rule: #4a5450;
+    --rule-2: #7c8a84;
+    --ink: #eef3f1;
+    --ink-2: #b0bdb7;
+    --go: #8fd0b6;
+    --go-ink: #10231c;
+    --focus: #8fc4ff;
+    --ok: #86d9ae;
+    --warn: #efc25e;
+    --err: #ff8f87;
+    --shade: 0 1px 2px rgba(0,0,0,.3), 0 8px 22px rgba(0,0,0,.28);
+    --mat: #1a463c;
+    --mat-line: #2b5f51;
+    --mat-line-2: #4c8573;
+    --mat-ink: #8dbba8;
+  }
 
-  /* Until this rule there was no keyboard focus indicator anywhere in the app:
-     the only focus style was on a number box, and the box's own outline was
-     switched off. Buttons, chips, the preset select, every slider and every
-     checkbox showed nothing at all, so tabbing through the panel was blind.
-     One rule covers the lot, including the fold headings. */
-  :focus-visible {
-    outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px;
-  }
-  input[type=checkbox] { accent-color: var(--control); }
+  * { box-sizing: border-box; min-width: 0; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
   body {
-    background: var(--bg); color: var(--text);
-    font: 13px/1.45 ui-sans-serif, system-ui, "Segoe UI", sans-serif;
-    display: grid; grid-template-columns: 1fr 296px; grid-template-rows: auto 1fr;
+    background: var(--desk); color: var(--ink);
+    font: 400 13px/1.45 Archivo, "Segoe UI", system-ui, sans-serif;
+    display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 356px;
     overflow: hidden;
   }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
-  /* The one place in the app that is allowed to shout. Everything below this
-     bar obeys the two colour rules above; the bar obeys neither, on purpose —
-     it is not part of the tool, it is a sign taped across the front of it, and
-     it has to still read as a warning after you have stopped noticing it.
-     Hazard tape is the one pattern nobody has to be taught.
+  button, select {
+    font: inherit; color: var(--ink); background: var(--sheet);
+    border: 1px solid var(--rule); border-radius: 6px; padding: 6px 10px; cursor: pointer;
+  }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+  button:hover:not(:disabled), select:hover { border-color: var(--rule-2); }
+  button:disabled { opacity: .45; cursor: default; }
+  button svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor;
+               stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  button.plain { background: none; border-color: transparent; color: var(--ink-2); padding: 4px 7px; }
+  button.plain:hover:not(:disabled) { color: var(--ink); background: var(--well); border-color: transparent; }
 
-     Thin is the whole trick: 26px is enough to be unmissable and little enough
-     that it costs the viewport nothing. It spans both grid columns so the
-     stripes run unbroken across the canvas and the panel. */
+  /* ------------------------------------------------------------- top bar */
+
+  #top {
+    grid-column: 1 / -1; display: flex; align-items: center; gap: 14px;
+    height: 44px; padding: 0 10px 0 16px; z-index: 30;
+    background: var(--sheet); border-bottom: 1px solid var(--rule);
+  }
+  #top h1 { margin: 0; font-size: 15px; font-weight: 650; font-stretch: 108%; white-space: nowrap; }
+
+  /* The one place allowed to shout. It is not part of the tool, it is a strip
+     of tape stuck across the front of it, and hazard tape is a sign nobody has
+     to be taught. The stripes stop short of the sentence so it can be read. */
   #devbar {
-    grid-column: 1 / -1;
-    position: relative; z-index: 30;
-    /* A grid track's automatic minimum is its item's min-content, and a line
-       of nowrap text has a wide one — without this the bar quietly pushes the
-       whole layout wider than the window on a narrow screen, and the ellipsis
-       that is supposed to handle exactly that never gets to fire. */
-    min-width: 0;
-    /* Three tracks rather than a flex row, so the sentence is centred on the
-       window and not merely on the space the todo button leaves over. The
-       outer two are equal by construction, and the empty one on the left is
-       what balances the button on the right. */
-    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
-    gap: 10px; height: 26px; padding: 0 4px;
-    background: repeating-linear-gradient(
-      -45deg, #f2c200 0 11px, #101010 11px 22px);
-    border-bottom: 1px solid #000;
+    display: flex; align-items: center; height: 24px; margin-inline: auto;
+    background: var(--tape); color: #14120a; font-size: 12px; font-weight: 600;
+  }
+  #devbar::before, #devbar::after {
+    content: ""; flex: none; align-self: stretch; width: 44px;
+    background: repeating-linear-gradient(-45deg, #14120a 0 7px, var(--tape) 7px 14px);
+  }
+  #devbar .tape { padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #devbar .short { display: none; }
+
+  .bubble, #help {
+    background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; box-shadow: var(--shade);
   }
 
-  /* Black letters on a half-black background are unreadable wherever a stripe
-     runs behind them, so every letter carries its own yellow surround. A
-     text-stroke would need paint-order to sit behind the fill, which is not
-     dependable enough for the only sentence that has to survive; eight offset
-     shadows are, and cost nothing at this size. */
-  #devbar .tape {
-    grid-column: 2; min-width: 0; text-align: center;
-    font-size: 12.5px; font-weight: 800; letter-spacing: .01em;
-    color: #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    text-shadow:
-      -2px -2px 0 #f2c200,  0 -2px 0 #f2c200,  2px -2px 0 #f2c200,
-      -2px  0   0 #f2c200,                     2px  0   0 #f2c200,
-      -2px  2px 0 #f2c200,  0  2px 0 #f2c200,  2px  2px 0 #f2c200;
-  }
+  /* --------------------------------------------------------------- stage */
 
-  #todo { grid-column: 3; justify-self: end; position: relative; }
-  /* Solid black under it, so the button is a button and not a piece of the
-     stripe pattern that happens to have a word on it. */
-  #todo > button {
-    background: #101010; border: 1px solid #f2c200; border-radius: 5px;
-    color: #f2c200; font-size: 10.5px; font-weight: 700;
-    text-transform: uppercase; letter-spacing: .08em;
-    padding: 2px 9px; line-height: 1.5;
-  }
-  #todo > button:hover { background: #f2c200; color: #101010; }
-
-  /* Hover shows it; :focus-within is what makes it reachable by tab and by
-     tap, where there is no hover to have. */
-  #todolist {
-    position: absolute; right: 0; top: calc(100% + 6px); width: max-content;
-    max-width: min(340px, calc(100vw - 24px));
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
-    padding: 9px 12px 10px; box-shadow: 0 10px 28px rgba(0,0,0,.55);
-    opacity: 0; visibility: hidden; transition: opacity .1s;
-  }
-  #todo:hover #todolist, #todo:focus-within #todolist { opacity: 1; visibility: visible; }
-  #todolist h3 {
-    margin: 0 0 6px; font-size: 10px; text-transform: uppercase;
-    letter-spacing: .09em; color: var(--dim); font-weight: 600;
-  }
-  #todolist ul { margin: 0; padding-left: 15px; }
-  #todolist li { color: var(--text); font-size: 11.5px; line-height: 1.5; margin-bottom: 3px; }
-  #todolist li:last-child { margin-bottom: 0; }
-  #todolist p {
-    margin: 8px 0 0; padding-top: 7px; border-top: 1px solid var(--line);
-    color: var(--dim); font-size: 10.5px;
-  }
-
-  #stage { position: relative; }
+  #stage { position: relative; overflow: hidden; }
   #canvas { display: block; width: 100%; height: 100%; }
 
-  #drop {
-    position: absolute; inset: 0; display: grid; place-items: center;
-    background: rgba(20,22,26,.92); text-align: center; z-index: 5;
-    transition: background .15s;
+  /* Everything floating on the canvas is one of two strips. Both let clicks
+     through between their contents: a band you cannot orbit the model through
+     would be a worse bargain than the clutter it tidies. */
+  .strip {
+    position: absolute; left: 12px; right: 12px; z-index: 4;
+    display: flex; align-items: flex-start; gap: 8px; pointer-events: none;
   }
-  #drop.hide { display: none; }
-  #drop.over { background: rgba(127,178,230,.10); }
-  #drop { cursor: pointer; }
-  #drop .inner {
-    border: 1.5px dashed var(--line); border-radius: 14px;
-    padding: 42px 56px; pointer-events: none;
-  }
-  #drop:hover .inner { border-color: var(--line-2); }
-  /* The whole overlay is the click target, so the block on top of it lets
-     clicks through — the one control inside has to opt back in. */
-  #drop .samples { pointer-events: auto; }
-  #drop .samples button { pointer-events: auto; }
-  #drop h1 { margin: 0 0 6px; font-size: 19px; font-weight: 600; letter-spacing: -.01em; }
-  #drop p { margin: 0; color: var(--dim); }
-  #drop b { color: var(--c-support); }
+  .strip > * { pointer-events: auto; }
+  #topbar { top: 12px; }
+  #botbar { bottom: 12px; align-items: flex-end; flex-wrap: wrap; }
+  .empty .strip { display: none; }
 
-  /* The chips and the generate button both want the top of the canvas, and a
-     narrow window is not wide enough for both at their full width — so they are
-     one row rather than two corners that happen not to meet. The chips give way
-     (they wrap, and they wrap again), the button never does, and neither can
-     end up under the other whatever the window does.
+  .card { background: var(--sheet); border-radius: 8px; box-shadow: var(--shade); }
+  .set { display: flex; padding: 3px; gap: 2px; }
+  .set button { flex: none; background: none; border-color: transparent; padding: 5px 9px; color: var(--ink-2); white-space: nowrap; }
+  .set button:hover:not(:disabled) { background: var(--well); border-color: transparent; color: var(--ink); }
+  .set button.on { color: var(--ink); background: var(--well); box-shadow: inset 0 0 0 1px var(--rule-2); }
 
-     The strip itself lets clicks through: it spans the canvas, and a band you
-     cannot orbit the model through would be a worse bargain than the collision
-     it prevents. */
-  #topbar {
-    position: absolute; left: 12px; right: 12px; top: 12px; z-index: 4;
-    display: flex; align-items: flex-start; gap: 10px;
-    pointer-events: none;
+  #modelsSection { width: 236px; padding: 4px; }
+  #modelChips { display: grid; gap: 2px; max-height: 38vh; overflow-y: auto; }
+  .mrow { display: flex; align-items: center; border-radius: 6px; }
+  .mrow.on { background: var(--well); box-shadow: inset 0 0 0 1px var(--rule-2); }
+  .mrow .pick {
+    flex: 1; display: block; text-align: left; background: none; border: 0; padding: 6px 4px 6px 9px;
   }
-  #hud {
-    flex: 0 1 auto; min-width: 0; pointer-events: auto;
-    display: flex; gap: 6px; flex-wrap: wrap;
-  }
-  #legend {
-    position: absolute; left: 12px; bottom: 12px; z-index: 4;
-    color: var(--dim); font-size: 11px; line-height: 1.7;
-    background: rgba(20,22,26,.72); padding: 8px 10px; border-radius: 8px;
-    border: 1px solid var(--line);
-  }
-  #legend .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
-  /* The overlay is a pattern, not a hue, so its legend swatch has to be one
-     too — a solid dot here would promise a colour the viewport never shows. */
-  #legend .sw.checker {
-    background: repeating-conic-gradient(#f2c200 0% 25%, #101010 0% 50%) 0 0 / 8px 8px;
-  }
-  /* A ring's swatch echoes its shape as well as its colour — a solid square
-     would promise a filled disc the viewport never draws. */
-  #legend .sw.ring { background: none; border: 2px solid; border-radius: 50%; }
+  .mrow b, .mrow small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mrow b { font-weight: 550; }
+  .mrow small { font-size: 12px; color: var(--ink-2); font-feature-settings: "tnum"; }
+  .mrow .rm { padding: 5px; margin-right: 3px; }
+  #addmodel { width: 100%; margin-top: 2px; justify-content: flex-start; padding: 6px 9px; }
 
-  #legend .legend-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    margin-bottom: 4px;
-  }
-  #legend .legend-head span {
-    font-weight: 600; color: var(--text); text-transform: uppercase;
-    font-size: 10px; letter-spacing: .08em;
-  }
-  #legend #legendToggle { padding: 2px 7px; font-size: 10px; border-radius: 5px; }
-  /* Open by default — CLAUDE.md is explicit about that — and remembered
-     after that the same way the panel's own fold sections are. */
-  #legend.collapsed #legendBody { display: none; }
-  /* Stacked, there is no canvas corner to sit in — the legend moves into the
-     panel rather than vanishing. It used to be display:none below 680px, which
-     took away the only explanation of click-to-delete and shift-click-to-add on
-     exactly the layout where those gestures are hardest to guess. */
-  #legend.inpanel {
-    position: static; background: none; border: 0; padding: 0; font-size: 11px;
-  }
+  /* The layer buttons carry the colour of what they show, which makes them the
+     legend as well: there is no separate key to cover the model with. */
+  .sw { flex: none; width: 11px; height: 11px; border-radius: 3px; background: var(--c, none); }
+  button:not(.on) > .sw { opacity: .4; }
+  .sw.dot { border-radius: 50%; }
+  .sw.checker { background: repeating-conic-gradient(#f2c200 0% 25%, #101010 0% 50%) 0 0 / 7px 7px; }
+  .sw.mesh { border: 1px solid var(--ink-2);
+             background: linear-gradient(45deg, transparent 45%, var(--ink-2) 45% 55%, transparent 55%); }
 
-  aside {
-    background: var(--panel); border-left: 1px solid var(--line);
-    display: flex; flex-direction: column; overflow: hidden;
-  }
-  aside header {
-    padding: 13px 14px; border-bottom: 1px solid var(--line);
-  }
-  aside header .title { font-weight: 600; letter-spacing: -.01em; }
-  aside header .sub { color: var(--dim); font-size: 11px; margin-top: 2px; }
-  .scroll { overflow-y: auto; padding: 4px 14px 14px; flex: 1; }
-
-  section { margin-top: 14px; }
-  section > h2 {
-    font-size: 10.5px; text-transform: uppercase; letter-spacing: .09em;
-    color: var(--dim); margin: 0 0 8px; font-weight: 600;
-  }
-
-  /* The dials fold away behind their heading. What is not a dial — the printer,
-     the pose, the result, the download — stays open: folding the export
-     controls behind a click helps nobody. */
-  details.fold { border-top: 1px solid var(--line); }
-  details.fold > summary {
-    display: flex; align-items: center; gap: 7px;
-    padding: 9px 0; cursor: pointer; user-select: none; list-style: none;
-    font-size: 10.5px; text-transform: uppercase; letter-spacing: .09em;
-    color: var(--dim); font-weight: 600;
-  }
-  details.fold > summary::-webkit-details-marker { display: none; }
-  details.fold > summary::before {
-    content: ""; flex: none; width: 5px; height: 5px; margin-left: 2px;
-    border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
-    transform: rotate(-45deg); transition: transform .12s;
-  }
-  details.fold[open] > summary { color: var(--text); }
-  details.fold[open] > summary::before { transform: rotate(45deg); margin-top: -3px; }
-  details.fold > summary:hover { color: var(--text); }
-
-  /* A section whose dials no longer match the preset says so, because the
-     preset select goes on naming the preset either way. The dot is the whole
-     signal — the number that changed is one click below it. */
-  .drift {
-    flex: none; width: 5px; height: 5px; border-radius: 50%;
-    background: var(--control); opacity: 0; transition: opacity .12s;
-  }
-  .drift.on { opacity: 1; }
-  summary .sp { flex: 1; }
-  details.fold:last-of-type { border-bottom: 1px solid var(--line); }
-  details.fold > .row:last-child { margin-bottom: 11px; }
-  .row[data-help] label { cursor: help; }
-  .row[data-help]:hover label { color: var(--text); }
-
-  /* Each dial explains itself on hover, and the explanation goes out over the
-     canvas rather than over the panel — you have to be able to see the thing
-     you are touching while you read what it does. */
-  #help {
-    position: fixed; z-index: 20; width: max-content; max-width: 268px;
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
-    padding: 8px 10px; font-size: 11.5px; line-height: 1.5; color: var(--text);
-    box-shadow: 0 10px 28px rgba(0,0,0,.5);
-    pointer-events: none; opacity: 0; transition: opacity .09s;
-  }
-  #help.on { opacity: 1; }
-  #help::after {
-    content: ""; position: absolute; width: 7px; height: 7px;
-    background: var(--panel-2); border: 1px solid var(--line);
-  }
-  #help.at-left::after {
-    right: -4.5px; top: var(--point, 50%); margin-top: -4px;
-    border-width: 1px 1px 0 0; transform: rotate(45deg);
-  }
-  #help.at-top::after {
-    bottom: -4.5px; left: var(--point, 24px); margin-left: -4px;
-    border-width: 0 1px 1px 0; transform: rotate(45deg);
-  }
-  #help.at-bottom::after {
-    top: -4.5px; left: var(--point, 24px); margin-left: -4px;
-    border-width: 1px 0 0 1px; transform: rotate(45deg);
-  }
-
-  .row { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
-  .row label { flex: 1; min-width: 0; color: var(--dim); }
-  input[type=range] { flex: 0 1 96px; min-width: 52px; accent-color: var(--control); }
-
-  /* The rotation gizmo lives in the viewport now (see app.js), not the panel
-     — rotx/roty/rotz stay exactly the value store they always were, just
-     driven by a dragged ring instead of a dragged wheel. Visually hidden
-     rather than display:none, so they keep real focus and change events with
-     no footprint and no box a sighted user would see. */
+  #gizmoPanel { display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 8px; }
+  .num i.axis { font-weight: 700; }
+  .num i.axis.x { color: color-mix(in srgb, var(--c-gizmo-x), var(--ink) 25%); }
+  .num i.axis.y { color: color-mix(in srgb, var(--c-gizmo-y), var(--ink) 25%); }
+  .num i.axis.z { color: color-mix(in srgb, var(--c-gizmo-z), var(--ink) 25%); }
   .hidden-range {
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
     border: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap;
   }
+  #hint { flex-basis: 100%; pointer-events: none; }
+  #hint span {
+    display: inline-block; padding: 4px 9px; border-radius: 6px; font-size: 12.5px;
+    background: color-mix(in srgb, var(--sheet) 88%, transparent); color: var(--ink);
+  }
+  .sp { flex: 1; }
 
-  /* The compact X/Y/Z readout that floats over the canvas while rotation
-     mode is active — see the panel-removal note on #gizmoPanel below. The
-     number boxes are the one thing kept from the old sidebar wheels; typing
-     into one still turns the model exactly as it always did. */
-  #gizmoPanel {
-    pointer-events: auto;
-    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-    background: rgba(20,22,26,.82); border: 1px solid var(--line); border-radius: 8px;
-    padding: 6px 8px;
+  #drop {
+    position: absolute; inset: 0; z-index: 5; display: grid; place-items: center;
+    padding: 16px; cursor: pointer;
   }
-  #gizmoPanel .num i.axis { font-weight: 700; }
-  #gizmoPanel .num i.axis.x { color: var(--c-gizmo-x); }
-  #gizmoPanel .num i.axis.y { color: var(--c-gizmo-y); }
-  #gizmoPanel .num i.axis.z { color: var(--c-gizmo-z); }
+  #drop.hide { display: none; }
+  #drop .inner { width: min(400px, 100%); padding: 26px 28px 24px; }
+  #drop h2 { margin: 0 0 6px; font-size: 26px; line-height: 1.1; font-weight: 650; font-stretch: 108%; }
+  #drop p { margin: 0; color: var(--ink-2); font-size: 14px; }
+  #drop .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 14px; }
+  #drop .btns button { padding: 9px 14px; font-size: 14px; }
+  #drop .fine { font-size: 12.5px; }
+  #dropmsg { color: var(--err); margin-top: 10px; }
+  #dropmsg:empty { display: none; }
+  #drop.over::before {
+    content: ""; position: absolute; inset: 10px; border: 3px dashed var(--go); border-radius: 12px;
+    background: color-mix(in srgb, var(--go) 14%, transparent);
+  }
+  #drop.over .inner { position: relative; }
 
-  /* The number beside a slider is the same value, typed instead of dragged.
-     It reads as a readout until you click into it. */
-  .num {
-    display: inline-flex; align-items: baseline; gap: 3px;
-    background: var(--panel-2); border: 1px solid var(--line);
-    border-radius: 6px; padding: 2px 5px;
+  /* Kept for the waits where there is nothing on the canvas worth watching: the
+     first load and the browser build's warm-up. A rebuild leaves the viewport
+     alone, because watching the scaffold change is the whole point of one. */
+  .busy {
+    position: absolute; inset: 0; z-index: 6; display: none; place-content: center; justify-items: center;
+    gap: 12px; padding: 24px; text-align: center; font-size: 14px;
+    background: color-mix(in srgb, var(--desk) 82%, transparent);
   }
-  /* The ring belongs to the box, not to the bare input inside it — the border
-     is what reads as the control. */
-  .num:focus-within { border-color: var(--focus); box-shadow: 0 0 0 2px rgba(127,178,230,.22); }
-  .num input:focus-visible { outline: none; }
-  .num input {
-    width: 38px; padding: 0; border: 0; background: none; color: var(--text);
-    font: inherit; font-variant-numeric: tabular-nums; text-align: right;
-    -moz-appearance: textfield;
-  }
-  .num input:focus { outline: none; }
-  .num input::-webkit-outer-spin-button,
-  .num input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-  .num i { font-style: normal; font-size: 10.5px; color: var(--dim); }
-  select, button {
-    background: var(--panel-2); color: var(--text);
-    border: 1px solid var(--line); border-radius: 7px;
-    padding: 6px 9px; font: inherit; cursor: pointer;
-  }
-  select { width: 100%; }
-  button:hover:not(:disabled) { border-color: var(--line-2); }
-  button:disabled { opacity: .4; cursor: default; }
-  button.primary { background: var(--text); border-color: var(--text); color: #14161a; font-weight: 600; }
-  button.primary:hover:not(:disabled) { filter: brightness(1.08); }
-  .btns { display: flex; gap: 6px; flex-wrap: wrap; }
-  .btns button { flex: 1; }
-
-  button.tiny {
-    padding: 3px 7px; font-size: 11px; color: var(--dim); border-radius: 6px;
-  }
-  button.tiny:hover:not(:disabled) { color: var(--text); }
-
-  .chip {
-    background: var(--panel-2); border: 1px solid var(--line);
-    border-radius: 7px; padding: 5px 9px; font-size: 11.5px; cursor: pointer;
-    color: var(--dim);
-  }
-  .chip.on { color: var(--text); border-color: var(--line-2); background: #2a303a; }
-
-  #stats { color: var(--dim); font-size: 11.5px; line-height: 1.7; }
-  #stats b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 500; }
-  /* One press builds every model, so the block ends with what the plate as a
-     whole came to. Ruled off and a shade quieter because the lines above it are
-     about the selected model and this one is not — without the rule the two
-     read as one list and the totals look like they belong to the model named
-     at the top of the panel. */
-  #stats .all {
-    display: block; margin-top: 5px; padding-top: 5px;
-    border-top: 1px solid var(--line); font-size: 11px;
-  }
-
-  /* The log used to hold 132px of the panel open at all times, in dim
-     monospace, to tell you "built in 0.4s". With seven fold sections above it
-     the panel's scarce resource is height, so it collapses to the one line that
-     is actually news — click it for the rest. */
-  #logbox { border-top: 1px solid var(--line); flex: none; }
-  #logbox > summary {
-    display: flex; align-items: center; gap: 8px; padding: 8px 14px;
-    cursor: pointer; user-select: none; list-style: none;
-    font-size: 11px; color: var(--dim);
-    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  }
-  #logbox > summary::-webkit-details-marker { display: none; }
-  #logbox > summary::before {
-    content: ""; flex: none; width: 5px; height: 5px;
-    border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
-    transform: rotate(-45deg); transition: transform .12s;
-  }
-  #logbox[open] > summary::before { transform: rotate(45deg); margin-top: -3px; }
-  #logbox > summary:hover { color: var(--text); }
-  #logtail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #logtail.e { color: var(--err); }
-  #logtail.w { color: var(--warn); }
-  #logtail.g { color: var(--ok); }
-
-  #log {
-    padding: 0 14px 9px; font-size: 11px; color: var(--dim);
-    max-height: 168px; overflow-y: auto;
-    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  }
-  #log div { white-space: pre-wrap; }
-  #log .e { color: var(--err); }
-  #log .w { color: var(--warn); }
-  #log .g { color: var(--ok); }
-
-  /* A rebuild is a second or two and the whole point is to watch the scaffold
-     change, so washing the canvas out for it read as a flicker and hid the one
-     thing worth seeing. The overlay is now kept for the waits where there is
-     genuinely nothing to look at — the first load, and the Pyodide warm-up —
-     and everything else gets a bar under the panel header. */
-  .busy { position: absolute; inset: 0; z-index: 6; display: none; place-items: center;
-          background: rgba(15,17,21,.55); }
   .busy.on { display: grid; }
-
-  #prog {
-    flex: none;   /* 2px in a flex column will otherwise shrink to nothing */
-    height: 2px; background: var(--line); overflow: hidden;
-    opacity: 0; transition: opacity .12s;
-  }
-  #prog.on { opacity: 1; }
-  #prog::after {
-    content: ""; display: block; width: 40%; height: 100%; background: var(--control);
-    animation: slide 1.05s ease-in-out infinite;
-  }
-  @keyframes slide {
-    0%   { transform: translateX(-100%); }
-    100% { transform: translateX(250%); }
-  }
-
-  /* A fixed 296px panel eats a narrow window alive — at 430px the viewport is
-     left with 130px of canvas. Shrink, then stack. */
-  @media (max-width: 900px) {
-    body { grid-template-columns: 1fr 244px; }
-    /* 244px of panel, less a scrollbar, does not hold a full-width slider and
-       a number box without eating the label. Give the value the room. */
-    input[type=range] { flex: 0 1 60px; }
-    .num { padding: 2px 4px; }
-    .num input { width: 30px; }
-  }
-  @media (max-width: 680px) {
-    body { grid-template-columns: 1fr; grid-template-rows: auto minmax(240px, 50vh) 1fr; }
-    aside { border-left: none; border-top: 1px solid var(--line); }
-    /* Stacked, the panel is the full window again — take the room back. */
-    input[type=range] { flex: 0 1 96px; }
-    .num { padding: 2px 5px; }
-    .num input { width: 38px; }
-  }
   .spinner {
     width: 26px; height: 26px; border-radius: 50%;
-    border: 2.5px solid var(--line); border-top-color: var(--text);
-    animation: spin .7s linear infinite;
+    border: 3px solid var(--rule); border-top-color: var(--go); animation: spin .7s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  /* Nothing in the panel builds anything any more. A dial only marks what is
-     on screen as out of date, and this is the one control that acts on it — so
-     it sits on the canvas rather than at the bottom of a scrolling sidebar,
-     opposite the view chips, and it is sized to be found without looking for
-     it. It is the only button in the app outside the panel, which is most of
-     what makes it obvious.
+  /* --------------------------------------------------------------- panel */
 
-     It is also where the wait is shown. A spinner floating in the corner on
-     its own said "something is happening" and nothing else; on the button it
-     says which button is busy, and it gives the press that stops the run
-     somewhere to land. */
-  #genwrap { position: relative; flex: none; margin-left: auto; pointer-events: auto; }
+  aside { display: flex; flex-direction: column; overflow: hidden;
+          background: var(--sheet); border-left: 1px solid var(--rule); }
+  #scroll { flex: 1; overflow-y: auto; padding: 12px 16px 14px; }
 
-  #generate {
-    display: flex; align-items: center; justify-content: center; gap: 8px;
-    min-width: 148px; max-width: 320px;
-    padding: 10px 16px; font-size: 13.5px; border-radius: 8px;
-    background: rgba(15,17,21,.86); border: 1px solid var(--line-2);
-    color: var(--text); box-shadow: 0 6px 18px rgba(0,0,0,.35);
+  #presetrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+  select { background: var(--well); }
+
+  /* The settings are the drawing. Its tabs run down the page in the order the
+     parts do, contact to plate, and the leader joins the picked one to the
+     place it means. See anatomy.js. */
+  #anatomy { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 108px; margin: 12px 0 0;
+             height: clamp(196px, 29vh, 290px); }
+  #drawing { width: 100%; height: 100%; display: block; }
+  #drawing [data-part] { cursor: pointer; }
+  #drawing g { fill: var(--rule-2); stroke: var(--rule-2); stroke-linecap: round; stroke-width: 0; }
+  #drawing g.on { fill: var(--c-support); stroke: var(--c-support); }
+  #drawing g[data-part=links]:not(.on), #drawing g[data-part=arms]:not(.on) { opacity: .75; }
+  #drawing .model { fill: var(--c-model); stroke: none; opacity: .55; }
+  #drawing .under { stroke: none; }
+  #drawing .on .under { fill: none; stroke: var(--c-point); stroke-width: 2.5; }
+  #drawing .contact { fill: var(--c-point); stroke: none; }
+  #drawing .plate { fill: var(--mat-line-2); }
+  #drawing .dim, #drawing .leader { fill: none; stroke: var(--ink); stroke-width: 1; pointer-events: none; }
+  #drawing .leader-end { fill: var(--ink); }
+  #drawing .dim text {
+    fill: var(--ink); stroke: var(--sheet); stroke-width: 3.5px; paint-order: stroke; stroke-linejoin: round;
+    font-size: 12px; font-weight: 600; font-feature-settings: "tnum";
   }
-  #generate:hover:not(:disabled) { background: rgba(42,48,58,.92); }
-
-  /* Bright while the scaffold on screen no longer answers to the dials. It is
-     the panel's own `.primary` treatment, which is as loud as the chrome is
-     allowed to be without spending a hue on it — and the dot is the drift dot
-     from the panel headings, saying the same thing in the one place you have
-     to look to do something about it. */
-  #generate.stale {
-    background: var(--text); border-color: var(--text); color: #14161a;
-    font-weight: 600;
+  #parts { display: grid; grid-auto-rows: minmax(0, 1fr); }
+  #parts button {
+    justify-content: flex-start; padding: 0 8px; border-color: transparent; background: none; white-space: nowrap;
+    color: var(--ink-2); border-radius: 0 6px 6px 0;
   }
-  #generate.stale:hover:not(:disabled) { filter: brightness(1.08); }
-  #generate .dot {
-    display: none; flex: none; width: 6px; height: 6px;
-    border-radius: 50%; background: currentColor;
-  }
-  #generate.stale .dot { display: block; }
+  #parts button:hover { color: var(--ink); background: var(--well); }
+  #parts button[aria-selected=true] { color: var(--ink); background: var(--well); font-weight: 600; }
 
-  #generate .spinner { display: none; flex: none; width: 15px; height: 15px; border-width: 2px; }
+  /* A part whose dials no longer match the preset says so, because the preset
+     select goes on naming the preset either way. */
+  .drift { flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%;
+           background: var(--ink); opacity: 0; }
+  .drift.on { opacity: 1; }
+
+  .part { padding-top: 14px; }
+  .part h2 { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+
+  .row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 70px 22px; align-items: center;
+         gap: 8px; min-height: 32px; }
+  .row label { cursor: help; }
+  .row.wide { grid-template-columns: minmax(0, 1fr) auto 22px; }
+  .row.wide > select { width: 118px; padding-block: 4px; }
+  .undo1 { visibility: hidden; padding: 3px !important; }
+  .undo1 svg { width: 14px; height: 14px; }
+  .row.off .undo1 { visibility: visible; }
+
+  /* The track carries a tick where the preset has this dial, so how far it has
+     been moved is something you see rather than something you remember. */
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 20px; margin: 0; cursor: pointer;
+    --at: calc(7px + var(--p, 0) * (100% - 14px));
+    --was: calc(7px + var(--d, -1) * (100% - 14px));
+    background:
+      linear-gradient(var(--rule-2), var(--rule-2)) calc(7px + var(--d, -9) * (100% - 14px)) 50% / 2px 10px no-repeat,
+      linear-gradient(90deg, var(--ink) var(--at), var(--rule) var(--at)) 0 50% / 100% 3px no-repeat;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+    background: var(--ink); border: 2px solid var(--sheet); box-shadow: 0 0 0 1px var(--ink);
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--ink); border: 2px solid var(--sheet); box-shadow: 0 0 0 1px var(--ink);
+  }
+  input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--go); cursor: pointer; }
+
+  .num {
+    display: inline-flex; align-items: baseline; gap: 3px; padding: 3px 6px;
+    background: var(--well); border: 1px solid transparent; border-radius: 6px;
+  }
+  .num:hover { border-color: var(--rule-2); }
+  .num:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+  .num input {
+    width: 100%; padding: 0; border: 0; outline: none; background: none; color: var(--ink);
+    font: inherit; font-feature-settings: "tnum"; text-align: right; -moz-appearance: textfield;
+  }
+  #gizmoPanel .num input { width: 34px; }
+  .num input::-webkit-outer-spin-button, .num input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .num i { flex: none; font-style: normal; font-size: 12px; color: var(--ink-2); }
+
+  /* A dial explains itself out over the canvas rather than over the panel: you
+     have to be able to see the thing you are touching while you read about it. */
+  #help {
+    position: fixed; z-index: 20; width: max-content; max-width: 280px; padding: 9px 12px;
+    pointer-events: none; opacity: 0; transition: opacity .09s;
+  }
+  #help.on { opacity: 1; }
+  #help::after { content: ""; position: absolute; width: 8px; height: 8px;
+                 background: var(--sheet); border: 1px solid var(--rule); }
+  #help.at-left::after { right: -5px; top: var(--point, 50%); margin-top: -4px;
+                         border-width: 1px 1px 0 0; transform: rotate(45deg); }
+  #help.at-top::after { bottom: -5px; left: var(--point, 24px); margin-left: -4px;
+                        border-width: 0 1px 1px 0; transform: rotate(45deg); }
+  #help.at-bottom::after { top: -5px; left: var(--point, 24px); margin-left: -4px;
+                           border-width: 1px 0 0 1px; transform: rotate(45deg); }
+
+  /* ---------------------------------------------------- result and actions */
+
+  /* Pinned, because these are what the panel is for: change something, press
+     generate, see what it came to, take the file. None of that should be at the
+     bottom of a scroll. */
+  #foot { flex: none; border-top: 1px solid var(--rule); padding: 0 16px 12px; }
+  #prog { height: 3px; margin: -1px -16px 0; overflow: hidden; opacity: 0; }
+  #prog.on { opacity: 1; background: var(--rule); }
+  #prog::after { content: ""; display: block; width: 40%; height: 100%; background: var(--go);
+                 animation: slide 1.05s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+
+  #stats { padding: 9px 0 10px; color: var(--ink-2); font-size: 12.5px; }
+  #stats b { color: var(--ink); font-weight: 600; font-feature-settings: "tnum"; }
+  #stats .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 1px 14px; }
+  #stats .grid span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #stats .bad { display: flex; align-items: center; gap: 7px; margin-top: 5px; color: var(--err); }
+  #stats .bad b { color: inherit; }
+  #stats .bad button { margin-left: auto; padding: 2px 8px; font-size: 12px; }
+  #stats .all { display: block; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--rule); }
+
+  #actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  #generate, #download, #dlmore > summary { height: 42px; font-size: 14px; }
+  #genwrap { position: relative; }
+  #generate { width: 100%; padding-inline: 8px; white-space: nowrap; background: var(--sheet); border-color: var(--rule-2); font-weight: 600; }
+  /* Solid while the supports on screen no longer answer to the dials. */
+  #generate.stale { background: var(--go); border-color: var(--go); color: var(--go-ink); }
+  #generate.stale:hover:not(:disabled) { filter: brightness(1.12); }
+  #generate .spinner { display: none; width: 15px; height: 15px; border-width: 2px; }
   #generate.running .spinner { display: block; }
-
-  /* Running, the label is the name of the stage rather than the word on the
-     button, and stage names are several words long — it may take the room it
-     needs and then stop, so a long one cannot push the button off the canvas. */
-  #genlabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-  /* Same bubble as the todo list and the dial help: out of the flow, never over
-     the thing it describes. It is the only place the button explains that a
-     second press is what stops a run. */
   #gentip {
-    position: absolute; right: 0; top: calc(100% + 6px); width: max-content;
-    max-width: min(250px, calc(100vw - 24px));
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
-    padding: 7px 10px; font-size: 11.5px; line-height: 1.45; color: var(--text);
-    box-shadow: 0 10px 28px rgba(0,0,0,.5);
-    pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .1s;
+    position: absolute; left: 0; bottom: calc(100% + 7px); width: max-content; max-width: 300px;
+    padding: 8px 11px; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .1s; z-index: 8;
   }
   #genwrap:hover #gentip, #genwrap:focus-within #gentip { opacity: 1; visibility: visible; }
 
+  #dl { display: flex; position: relative; }
+  #download { border-radius: 6px 0 0 6px; border-color: var(--rule-2); }
+  #dlmore > summary {
+    display: grid; place-items: center; width: 32px; list-style: none; cursor: pointer;
+    border: 1px solid var(--rule-2); border-left: 0; border-radius: 0 6px 6px 0;
+  }
+  #dlmore > summary::-webkit-details-marker { display: none; }
+  #dlmore > summary:hover, #dlmore[open] > summary { background: var(--well); }
+  #dlmore > summary svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+  #dlmore .bubble { position: absolute; right: 0; bottom: calc(100% + 7px); width: 264px; padding: 7px 12px; z-index: 9; }
+  #dlmore .row { grid-template-columns: minmax(0, 1fr) auto; }
+
+  #logbox { margin: 8px -16px -12px; border-top: 1px solid var(--rule); }
+  #logbox > summary {
+    display: flex; align-items: center; gap: 8px; padding: 6px 16px; cursor: pointer;
+    list-style: none; font-size: 12px; color: var(--ink-2);
+  }
+  #logbox > summary::-webkit-details-marker { display: none; }
+  #logbox > summary::after { content: "Log"; margin-left: auto; text-decoration: underline; text-underline-offset: 2px; }
+  #logbox[open] > summary::after { content: "Hide"; }
+  #logtail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #log { max-height: 150px; overflow-y: auto; padding: 0 16px 9px; font-size: 12px; color: var(--ink-2); }
+  #log div { white-space: pre-wrap; }
+  .e { color: var(--err) !important; }
+  .w { color: var(--warn) !important; }
+  .g { color: var(--ok) !important; }
+
+  /* ---------------------------------------------------------- help sheet */
+
+  dialog { color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px;
+           box-shadow: var(--shade); width: min(620px, calc(100vw - 24px)); padding: 20px 24px 22px; }
+  dialog::backdrop { background: rgba(10,20,16,.45); }
+  dialog h2 { margin: 0 0 12px; font-size: 19px; font-weight: 650; font-stretch: 108%; }
+  dialog h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+  dialog .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; }
+  dialog dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 0; align-items: baseline; }
+  dialog dd { margin: 0; color: var(--ink-2); }
+  dialog dt { white-space: nowrap; }
+  dialog .sw { display: inline-block; margin-right: 7px; }
+  dialog .sw.ring { background: none; border: 2px solid var(--c); border-radius: 50%; }
+  kbd { font: inherit; font-weight: 600; padding: 1px 6px; border: 1px solid var(--rule-2); border-radius: 4px; }
+  dialog form { position: absolute; right: 14px; top: 14px; }
+
+  /* -------------------------------------------------------- smaller windows */
+
+  @media (max-height: 760px) {
+    .row { min-height: 29px; }
+  }
+  @media (max-width: 1180px) {
+    #layers button { padding: 5px 7px; }
+    #devbar::before, #devbar::after { width: 22px; }
+  }
+  @media (max-width: 1000px) {
+    body { grid-template-columns: minmax(0, 1fr) 330px; }
+    #download svg { display: none; }
+    .row { grid-template-columns: 82px minmax(0, 1fr) 66px 20px; gap: 6px; }
+    #devbar .long { display: none; }
+    #devbar .short { display: inline; }
+    #modelsSection { width: 190px; }
+    .set .t { display: none; }
+    #topbar { flex-wrap: wrap; }
+  }
+  @media (max-width: 720px) {
+    body { grid-template: auto minmax(220px, 42%) minmax(0, 1fr) / minmax(0, 1fr); }
+    aside { border-left: 0; border-top: 1px solid var(--rule); }
+    #top { gap: 8px; padding-left: 12px; }
+    #top h1 { font-size: 14px; }
+    #devbar::before, #devbar::after { width: 12px; }
+    #devbar .tape { padding: 0 7px; }
+    .strip { left: 8px; right: 8px; }
+    #topbar { top: 8px; }
+    #botbar { bottom: 8px; }
+    #modelsSection { width: 150px; }
+    #modelChips { max-height: 92px; }
+    .mrow small { display: none; }
+    #layers { overflow-x: auto; max-width: 100%; }
+    #hint { display: none; }
+    #drop .inner { padding: 18px 18px 16px; }
+    #drop h2 { font-size: 21px; }
+    .row { grid-template-columns: 104px minmax(0, 1fr) 72px 22px; min-height: 36px; }
+    dialog .cols { grid-template-columns: 1fr; }
+  }
+  /* No room beside the title, so the tape goes along the bottom of the bar. */
+  @media (max-width: 560px) {
+    #top { flex-wrap: wrap; height: auto; padding-top: 5px; gap: 5px 8px; }
+    #top h1 { flex: 1; }
+    #devbar { order: 9; flex: 0 0 calc(100% + 22px); margin: 0 -10px 0 -12px; justify-content: space-between; height: 21px; }
+    #devbar .short { display: none; }
+    #devbar .long { display: inline; }
+    #devbar { font-size: 11.5px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+    .spinner { animation-duration: 2.4s; }
+  }
 </style>
 </head>
-<body>
+<body class="empty">
 
-<div id="devbar">
-  <span class="tape">This website is still in development and is constantly changing</span>
-  <!-- The items below are a copy of the bullets in `todo notes.md`, and that
-       file is the original. Nothing keeps them in step automatically, so
-       re-copy them whenever the notes change — CLAUDE.md makes that part of
-       pushing, since a todo list that disagrees with the todo file is worse
-       than no todo list. -->
-  <div id="todo">
-    <button type="button" aria-describedby="todolist">todo</button>
-    <div id="todolist" role="tooltip">
-      <h3>still on the list</h3>
-      <ul>
-        <li>better support for big overhang area&#x27;s, different type there, detection needed first</li>
-        <li>supports not on printbed only</li>
-        <li>watermark at bottom of supports</li>
-        <li>tracking web traffic</li>
-        <li>proper print profiles (testing and feedback needed)</li>
-      </ul>
-      <p>Nothing here is finished, and the ones that are may still change.</p>
-    </div>
+<header id="top">
+  <h1>resin supports for FDM</h1>
+  <div id="devbar">
+    <span class="tape"><span class="long">This website is still in development and is constantly changing</span><span class="short">Still in development</span></span>
   </div>
-</div>
+  <button type="button" class="plain" id="theme" title="Switch between light and dark" aria-label="Switch between light and dark">
+    <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 2.2a5.8 5.8 0 0 1 0 11.6z" fill="currentColor"/></svg>
+  </button>
+  <button type="button" class="plain" id="helpbtn" title="Controls, colours and shortcuts (?)">Help</button>
+</header>
 
 <div id="stage">
   <canvas id="canvas"></canvas>
 
-  <div id="topbar">
-    <div id="hud">
-      <!-- These five are view layers, and a layer is a statement about the
-           whole plate rather than about one model: each of them shows or hides
-           that layer on every loaded model at once — see applyVisibility in
-           app.js. Which model is *selected* is a separate thing entirely, and
-           is said with material rather than visibility: the selected one is
-           solid, the rest are dim and translucent. -->
-      <button class="chip on" data-toggle="model"
-              title="show the models — every loaded model, not just the selected one">model</button>
-      <button class="chip on" data-toggle="supports"
-              title="show every model&rsquo;s scaffold">supports</button>
-      <button class="chip" data-toggle="points"
-              title="show every model&rsquo;s contact points">contact points</button>
-      <button class="chip" data-toggle="wire"
-              title="draw every model as a wireframe">wireframe</button>
-      <button class="chip" data-toggle="overhang"
-              title="checker every model&rsquo;s faces steeper than the printable limit">overhang</button>
-      <!-- Bambu-style: a mode, not a dial. Turning one of these on shows a
-           gizmo on the selected model in the viewport itself rather than a
-           control in the sidebar — see the "gizmo mode" section in app.js
-           for why the sidebar wheels were replaced with this. The two are
-           mutually exclusive, same as Bambu's own gizmo selector. -->
-      <button class="chip" data-toggle="rotatemode"
-              title="drag a ring on the selected model to turn it about that axis">rotation mode</button>
-      <button class="chip" data-toggle="movemode"
-              title="drag the selected model to slide it sideways — lift still sets its height">movement mode</button>
-      <!-- The one thing kept from the old sidebar wheels: a typed, exact
-           degree value per axis. Shown only while rotation mode is on, next
-           to the gizmo it reads and writes — see refreshGizmo in app.js. -->
-      <div id="gizmoPanel" hidden>
-        <span class="num"><i class="axis x">X</i><input type="number" id="rotx_v" aria-label="rotate X value"><i>&deg;</i></span>
-        <span class="num"><i class="axis y">Y</i><input type="number" id="roty_v" aria-label="rotate Y value"><i>&deg;</i></span>
-        <span class="num"><i class="axis z">Z</i><input type="number" id="rotz_v" aria-label="rotate Z value"><i>&deg;</i></span>
-        <input type="range" id="rotx" min="-180" max="180" step="1" value="0"
-               class="hidden-range" tabindex="-1" aria-hidden="true">
-        <input type="range" id="roty" min="-180" max="180" step="1" value="0"
-               class="hidden-range" tabindex="-1" aria-hidden="true">
-        <input type="range" id="rotz" min="-180" max="180" step="1" value="0"
-               class="hidden-range" tabindex="-1" aria-hidden="true">
-        <button id="asloaded" class="tiny" type="button" disabled>file&rsquo;s pose</button>
-      </div>
-    </div>
-
-    <!-- The only thing in the app that builds a scaffold, and it builds every
-         loaded model in one press — each from its own settings, and only the
-         ones that are actually out of date. Pressed again while it is running,
-         it stops the batch — see `generate` in app.js. -->
-    <div id="genwrap">
-      <button id="generate" type="button" aria-describedby="gentip" disabled>
-        <span class="spinner" aria-hidden="true"></span>
-        <span class="dot" aria-hidden="true"></span>
-        <span id="genlabel">generate</span>
+  <div id="topbar" class="strip">
+    <div id="modelsSection" class="card">
+      <div id="modelChips"></div>
+      <button type="button" id="addmodel" class="plain" title="Load another model next to this one, or drop a file on the page">
+        <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>Add a model
       </button>
-      <div id="gentip" role="tooltip">Generate the supports for every model using this button</div>
     </div>
+
+    <!-- Tools, not dials: each puts a handle on the selected model in the
+         viewport. They are mutually exclusive — see setGizmoMode in app.js. -->
+    <div id="tools" class="card set">
+      <button type="button" data-toggle="rotatemode" title="Turn the selected model by dragging a ring (R)">
+        <svg viewBox="0 0 16 16"><path d="M13.2 6A5.6 5.6 0 1 0 13.6 9M13.6 2.6V6H10"/></svg>Rotate
+      </button>
+      <button type="button" data-toggle="movemode" title="Slide the selected model across the plate (M)">
+        <svg viewBox="0 0 16 16"><path d="M8 1.8v12.4M1.8 8h12.4M6.2 3.6 8 1.8l1.8 1.8M6.2 12.4 8 14.2l1.8-1.8M3.6 6.2 1.8 8l1.8 1.8M12.4 6.2 14.2 8l-1.8 1.8"/></svg>Move
+      </button>
+      <button type="button" id="undo" disabled title="Undo the last contact point you added or deleted (Ctrl+Z)">
+        <svg viewBox="0 0 16 16"><path d="M5.6 3 2.4 6.2l3.2 3.2M2.4 6.2h7a4 4 0 0 1 0 8H6.6"/></svg>Undo
+      </button>
+    </div>
+
+    <div id="gizmoPanel" class="card" hidden>
+      <span class="num"><i class="axis x">X</i><input type="number" id="rotx_v" aria-label="Rotate X, degrees"><i>&deg;</i></span>
+      <span class="num"><i class="axis y">Y</i><input type="number" id="roty_v" aria-label="Rotate Y, degrees"><i>&deg;</i></span>
+      <span class="num"><i class="axis z">Z</i><input type="number" id="rotz_v" aria-label="Rotate Z, degrees"><i>&deg;</i></span>
+      <input type="range" id="rotx" min="-180" max="180" step="1" value="0" class="hidden-range" tabindex="-1" aria-hidden="true">
+      <input type="range" id="roty" min="-180" max="180" step="1" value="0" class="hidden-range" tabindex="-1" aria-hidden="true">
+      <input type="range" id="rotz" min="-180" max="180" step="1" value="0" class="hidden-range" tabindex="-1" aria-hidden="true">
+      <button id="asloaded" class="plain" type="button" disabled title="Go back to the way the file has it">File&rsquo;s pose</button>
+    </div>
+    <span class="sp"></span>
   </div>
 
-  <div id="legend">
-    <div class="legend-head">
-      <span>legend</span>
-      <button type="button" id="legendToggle" class="tiny" aria-expanded="true">hide</button>
+  <div id="botbar" class="strip">
+    <div id="hint"><span id="hinttext"></span></div>
+    <!-- View layers. Each is a statement about the whole plate, so each shows or
+         hides its layer on every loaded model at once — see applyVisibility. -->
+    <div id="layers" class="card set" role="group" aria-label="Show">
+      <button type="button" class="on" data-toggle="model" title="Show every model"><i class="sw" style="--c:var(--c-model)"></i>Models</button>
+      <button type="button" class="on" data-toggle="supports" title="Show every model&rsquo;s supports"><i class="sw" style="--c:var(--c-support)"></i>Supports</button>
+      <button type="button" data-toggle="points" title="Show where the supports touch. Blue is held, red is a contact nothing could reach"><i class="sw dot" style="--c:var(--c-point)"></i>Contact points</button>
+      <button type="button" data-toggle="overhang" title="Checker the faces steeper than the overhang angle"><i class="sw checker"></i>Overhangs</button>
+      <button type="button" data-toggle="wire" title="Draw every model as a wireframe"><i class="sw mesh"></i>Wireframe</button>
     </div>
-    <div id="legendBody">
-      <div><span class="sw" style="background:var(--c-model)"></span>model</div>
-      <div><span class="sw" style="background:var(--c-support)"></span>supports</div>
-      <div><span class="sw" style="background:var(--c-point); opacity:.55"></span>contact point &mdash; click to delete</div>
-      <div><span class="sw" style="background:var(--c-dropped)"></span>unsupported &mdash; nothing could reach it</div>
-      <div><span class="sw checker"></span>overhang &mdash; steeper than the printable limit</div>
-      <div><span class="sw ring" style="border-color:var(--c-gizmo-x)"></span>rotation gizmo, X ring</div>
-      <div><span class="sw ring" style="border-color:var(--c-gizmo-y)"></span>rotation gizmo, Y ring</div>
-      <div><span class="sw ring" style="border-color:var(--c-gizmo-z)"></span>rotation gizmo, Z ring</div>
-      <div style="margin-top:4px">the selected model is solid, the rest are dim &mdash; the chips above show a layer on every model at once</div>
-      <div>click a model to select it &middot; shift-click it to add a support &middot; ctrl-Z undoes</div>
-      <div>rotation mode (top left) &mdash; drag a ring on the selected model to turn it</div>
-      <div>movement mode (top left) &mdash; drag the selected model to slide it sideways</div>
+    <span class="sp"></span>
+    <div id="views" class="card set" role="group" aria-label="Camera">
+      <button type="button" data-view="fit" title="Bring everything into view (F)">
+        <svg viewBox="0 0 16 16"><path d="M2 5.4V2h3.4M10.6 2H14v3.4M14 10.6V14h-3.4M5.4 14H2v-3.4"/></svg><span class="t">Fit</span>
+      </button>
+      <button type="button" data-view="front" title="Look from the front">Front</button>
+      <button type="button" data-view="side" title="Look from the side">Side</button>
+      <button type="button" data-view="top" title="Look straight down">Top</button>
     </div>
   </div>
-
-  <div class="busy" id="busy"><div class="spinner"></div></div>
 
   <div id="drop">
-    <div class="inner">
-      <h1>Drop an STL here</h1>
-      <p>&mdash; or click anywhere to browse &mdash;</p>
-      <p style="margin-top:10px">it gets oriented and given <b>resin-style supports</b> sized for FDM</p>
-      <p class="samples" style="margin-top:14px">
-        nothing to hand? <button id="sample" class="tiny">load a test model</button>
-      </p>
+    <div class="inner card">
+      <h2 id="droptitle">Drop a model on the mat</h2>
+      <p>You get back the same model standing on thin, snap-off supports, sized for a filament printer.</p>
+      <div class="btns">
+        <button type="button" id="choose">Choose a file</button>
+        <button type="button" id="sample">Try the sample model</button>
+      </div>
+      <p class="fine">Opens STL, OBJ, PLY, 3MF and OFF. Pose it the way it should print; you can still turn it here.</p>
+      <p id="dropmsg" role="alert"></p>
     </div>
   </div>
+
+  <div class="busy" id="busy"><div class="spinner"></div><div id="busytext" role="status"></div></div>
 </div>
 
-<aside id="panel">
-  <header>
-    <div class="title">resin supports for FDM</div>
-    <div class="sub" id="filename">no model loaded</div>
-  </header>
-  <div id="prog"></div>
-
-  <div class="scroll" id="scroll">
-    <section>
-      <h2>printer</h2>
-      <div class="row">
-        <label for="preset">preset</label>
-        <button id="revert" class="tiny" disabled>revert changes</button>
-      </div>
+<aside id="panel" aria-label="Support settings">
+  <div id="scroll">
+    <div id="presetrow">
+      <label for="preset">Preset</label>
       <select id="preset"></select>
-    </section>
+      <button type="button" id="revert" class="plain" disabled title="Put every dial back to the preset">Revert</button>
+    </div>
 
-    <details class="fold" data-fold="model">
-      <summary>model<span class="sp"></span><span class="drift"></span></summary>
-      <div class="row" data-help="The model floats this far above the plate and hangs off the
-           scaffold, the way a resin print does. Its underside then gets supported like any
-           other overhang &mdash; no elephant&rsquo;s foot, no squashed first layer. 0 sets it
-           down flat.">
-        <label for="lift">lift off plate</label>
-        <input type="range" id="lift" min="0" max="20" step=".5">
-        <span class="num"><input type="number" id="lift_v" aria-label="lift value"><i>mm</i></span>
+    <div id="anatomy">
+      <svg id="drawing" viewBox="0 0 214 232" aria-hidden="true"></svg>
+      <div id="parts" role="tablist" aria-orientation="vertical" aria-label="Part of the support to adjust">
+        <button type="button" role="tab" data-part="contacts" id="tab-contacts" aria-controls="part-contacts">Contacts<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="tips" id="tab-tips" aria-controls="part-tips">Tips<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="arms" id="tab-arms" aria-controls="part-arms">Arms<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="links" id="tab-links" aria-controls="part-links">Cross-links<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="shafts" id="tab-shafts" aria-controls="part-shafts">Shafts<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="cone" id="tab-cone" aria-controls="part-cone">Join cone<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="base" id="tab-base" aria-controls="part-base">Base<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="lift" id="tab-lift" aria-controls="part-lift">Lift<span class="drift"></span></button>
       </div>
-    </details>
+    </div>
 
-    <details class="fold" data-fold="structure">
-      <summary>structure<span class="sp"></span><span class="drift"></span></summary>
-      <div class="row" data-help="How hard the arms gather tips onto a shared shaft. 0 gives every
-           contact a shaft of its own; 1 reaches as far as the lean allows, so far fewer shafts
-           stand on the plate.">
-        <label for="parenting">parenting</label>
-        <input type="range" id="parenting" min="0" max="1" step=".05">
-        <span class="num"><input type="number" id="parenting_v" aria-label="parenting value"></span>
-      </div>
-      <div class="row" data-help="How far anything may tip off vertical before it stops printing.
-           A strut leaning by this much overhangs by exactly that &mdash; and it is also how far a
-           shaft can travel sideways per layer, so it decides how well the scaffold routes around
-           the model.">
-        <label for="lean">strut lean</label>
-        <input type="range" id="lean" min="20" max="48" step="1">
-        <span class="num"><input type="number" id="lean_v" aria-label="lean value"><i>&deg;</i></span>
-      </div>
-    </details>
-
-    <details class="fold" data-fold="supports">
-      <summary>supports<span class="sp"></span><span class="drift"></span></summary>
-      <div class="row" data-help="How wide the support is where it touches the model. Thinner
-           leaves less of a scar and snaps off more easily; too thin and the nozzle cannot lay it
-           down at all.">
-        <label for="tip">tip &oslash;</label>
-        <input type="range" id="tip" min=".2" max=".8" step=".05">
-        <span class="num"><input type="number" id="tip_v" aria-label="tip value"><i>mm</i></span>
-      </div>
-      <div class="row" data-help="Width of a vertical shaft at its foot. It tapers slightly on the
-           way up and never thickens into a trunk &mdash; the scaffold carries the model on many
-           thin shafts rather than a few fat ones.">
-        <label for="shaft">shaft &oslash;</label>
-        <input type="range" id="shaft" min=".8" max="2.5" step=".1">
-        <span class="num"><input type="number" id="shaft_v" aria-label="shaft value"><i>mm</i></span>
-      </div>
+    <section class="part" role="tabpanel" id="part-contacts" aria-labelledby="tab-contacts" hidden>
+      <h2>Where supports touch the model</h2>
       <div class="row" data-help="How far apart contacts sit on a surface right at the overhang
-           threshold. Steeper faces are packed tighter than this, down to half of it where a face
+           angle. Steeper faces are packed tighter than this, down to half of it where a face
            points straight down.">
-        <label for="spacing">spacing</label>
+        <label for="spacing">Spacing</label>
         <input type="range" id="spacing" min="1.5" max="8" step=".25">
-        <span class="num"><input type="number" id="spacing_v" aria-label="spacing value"><i>mm</i></span>
+        <span class="num"><input type="number" id="spacing_v" aria-label="Spacing value"><i>mm</i></span>
       </div>
       <div class="row" data-help="Which downward faces are counted as needing holding up. The sign
            is the opposite of a slicer&rsquo;s slider: a larger angle flags more faces, because it
-           widens the cone of normals counted as pointing down.">
-        <label for="overhang">overhang</label>
+           widens the cone of directions counted as pointing down.">
+        <label for="overhang">Overhang</label>
         <input type="range" id="overhang" min="30" max="70" step="1">
-        <span class="num"><input type="number" id="overhang_v" aria-label="overhang value"><i>&deg;</i></span>
+        <span class="num"><input type="number" id="overhang_v" aria-label="Overhang value"><i>&deg;</i></span>
       </div>
-      <div class="row" data-help="Shape of the contact. Conical narrows to a point; spherical is a
+      <div class="row wide">
+        <span>Contact points</span>
+        <button type="button" id="resetpoints" disabled title="Throw away your own contact points and place them again">Reset my edits</button>
+      </div>
+    </section>
+
+    <section class="part" role="tabpanel" id="part-tips" aria-labelledby="tab-tips" hidden>
+      <h2>The bit you snap off</h2>
+      <div class="row" data-help="How wide the support is where it touches the model. Thinner
+           leaves less of a scar and snaps off more easily; too thin and the nozzle cannot lay it
+           down at all.">
+        <label for="tip">Tip &oslash;</label>
+        <input type="range" id="tip" min=".2" max=".8" step=".05">
+        <span class="num"><input type="number" id="tip_v" aria-label="Tip diameter value"><i>mm</i></span>
+      </div>
+      <div class="row wide" data-help="Shape of the contact. Conical narrows to a point; spherical is a
            dome rather than a ball, because a ball&rsquo;s underside is a 90&deg; overhang.">
-        <label for="tipstyle">tip style</label>
-        <select id="tipstyle" style="width:auto">
-          <option value="conical">conical</option>
-          <option value="spherical">spherical</option>
+        <label for="tipstyle">Tip shape</label>
+        <select id="tipstyle">
+          <option value="conical">Conical</option>
+          <option value="spherical">Spherical</option>
         </select>
       </div>
-      <div class="row" data-help="Shafts lean around whatever is in the way to reach the plate. A
-           contact with no route down at all is left unheld and reported, rather than propped off
-           the sculpt. Supports that start on the model are not implemented yet, so unticking this
-           only lets a blocked shaft stop where it is.">
-        <label for="plateonly">supports from plate only</label>
-        <input type="checkbox" id="plateonly" checked>
-      </div>
-    </details>
+    </section>
 
-    <details class="fold" data-fold="crosslinks">
-      <summary>cross-links<span class="sp"></span><span class="drift"></span></summary>
-      <div class="row" data-help="Diagonal ties between shafts that are actually next to each
-           other, laid on heights the whole field shares. They are what keeps a scaffold of thin
-           shafts from wandering as it grows.">
-        <label for="braces">cross-links</label>
+    <section class="part" role="tabpanel" id="part-arms" aria-labelledby="tab-arms" hidden>
+      <h2>How tips reach a shaft</h2>
+      <div class="row" data-help="How hard the arms gather tips onto a shared shaft. 0 gives every
+           contact a shaft of its own; 1 reaches as far as the lean allows, so far fewer shafts
+           stand on the plate.">
+        <label for="parenting">Sharing</label>
+        <input type="range" id="parenting" min="0" max="1" step=".05">
+        <span class="num"><input type="number" id="parenting_v" aria-label="Sharing value"></span>
+      </div>
+      <div class="row" data-help="How far anything may tip off vertical before it stops printing.
+           A strut leaning by this much overhangs by exactly that &mdash; and it is also how far a
+           shaft can travel sideways per layer, so it decides how well the supports route around
+           the model.">
+        <label for="lean">Strut lean</label>
+        <input type="range" id="lean" min="20" max="48" step="1">
+        <span class="num"><input type="number" id="lean_v" aria-label="Strut lean value"><i>&deg;</i></span>
+      </div>
+    </section>
+
+    <section class="part" role="tabpanel" id="part-links" aria-labelledby="tab-links" hidden>
+      <h2>Ties between neighbouring shafts</h2>
+      <div class="row wide" data-help="Diagonal ties between shafts that are actually next to each
+           other, laid on heights the whole field shares. They are what keeps thin shafts from
+           wandering as they grow.">
+        <label for="braces">Use cross-links</label>
         <input type="checkbox" id="braces" checked>
       </div>
       <div class="row" data-help="How thick each tie is. It is a tie, not a pillar &mdash; thick
            enough to hold the shafts to each other, thin enough to get through afterwards.">
-        <label for="bracethick">link &oslash;</label>
+        <label for="bracethick">Link &oslash;</label>
         <input type="range" id="bracethick" min=".3" max="2.5" step=".05">
-        <span class="num"><input type="number" id="bracethick_v" aria-label="link diameter value"><i>mm</i></span>
+        <span class="num"><input type="number" id="bracethick_v" aria-label="Link diameter value"><i>mm</i></span>
       </div>
       <div class="row" data-help="How far apart two shafts may be and still be linked.">
-        <label for="bracespan">max span</label>
+        <label for="bracespan">Max span</label>
         <input type="range" id="bracespan" min="2" max="25" step=".5">
-        <span class="num"><input type="number" id="bracespan_v" aria-label="max span value"><i>mm</i></span>
+        <span class="num"><input type="number" id="bracespan_v" aria-label="Max span value"><i>mm</i></span>
       </div>
       <div class="row" data-help="The angle a link is laid at, above horizontal. It only moves
            inside the band that prints: shallower spans further per millimetre of rise, steeper
-           packs the lattice tighter.">
-        <label for="braceangle">link angle</label>
+           packs the links tighter.">
+        <label for="braceangle">Link angle</label>
         <input type="range" id="braceangle" min="40" max="50" step="1">
-        <span class="num"><input type="number" id="braceangle_v" aria-label="link angle value"><i>&deg;</i></span>
-      </div>
-      <div class="row" data-help="How far up the scaffold the links begin, measured from the plate.
-           0 starts them inside the feet, where they cost nothing; raise it to keep the bottom
-           open, where the discs have already merged into a raft and a cutter has to get in
-           first.">
-        <label for="bracestart">start height</label>
-        <input type="range" id="bracestart" min="0" max="20" step=".5">
-        <span class="num"><input type="number" id="bracestart_v" aria-label="start height value"><i>mm</i></span>
+        <span class="num"><input type="number" id="braceangle_v" aria-label="Link angle value"><i>&deg;</i></span>
       </div>
       <div class="row" data-help="The height from one link to the next up the same pair of shafts,
            so a tall pair gets a ladder of them and a short one gets a single rung.">
-        <label for="bracespacing">link spacing</label>
+        <label for="bracespacing">Link spacing</label>
         <input type="range" id="bracespacing" min="2" max="20" step=".5">
-        <span class="num"><input type="number" id="bracespacing_v" aria-label="link spacing value"><i>mm</i></span>
+        <span class="num"><input type="number" id="bracespacing_v" aria-label="Link spacing value"><i>mm</i></span>
+      </div>
+      <div class="row" data-help="How far up the links begin, measured from the plate.
+           0 starts them inside the feet, where they cost nothing; raise it to keep the bottom
+           open, where the discs have already merged into a raft and a cutter has to get in
+           first.">
+        <label for="bracestart">Start height</label>
+        <input type="range" id="bracestart" min="0" max="20" step=".5">
+        <span class="num"><input type="number" id="bracestart_v" aria-label="Start height value"><i>mm</i></span>
       </div>
       <div class="row" data-help="Clear air kept below the shaft tops &mdash; that is where the
            arms fan out to the model, so it is the space you need a blade in. It comes out of the
            height a link has to work with, so raising it drops links on short supports first.">
-        <label for="braceheadroom">headroom</label>
+        <label for="braceheadroom">Headroom</label>
         <input type="range" id="braceheadroom" min="0" max="8" step=".1">
-        <span class="num"><input type="number" id="braceheadroom_v" aria-label="headroom value"><i>mm</i></span>
+        <span class="num"><input type="number" id="braceheadroom_v" aria-label="Headroom value"><i>mm</i></span>
       </div>
-    </details>
+    </section>
 
-    <details class="fold" data-fold="base">
-      <summary>base<span class="sp"></span><span class="drift"></span></summary>
-      <div class="row" data-help="A disc under every shaft that reaches the plate. Wide enough and
-           neighbouring discs overlap into a single raft, which is what makes a scaffold of thin
-           shafts stay stuck down.">
-        <label for="base">base &oslash;</label>
-        <input type="range" id="base" min="0" max="15" step=".5">
-        <span class="num"><input type="number" id="base_v" aria-label="base diameter value"><i>mm</i></span>
+    <section class="part" role="tabpanel" id="part-shafts" aria-labelledby="tab-shafts" hidden>
+      <h2>What carries the weight</h2>
+      <div class="row" data-help="Width of a vertical shaft at its foot. It tapers slightly on the
+           way up and never thickens into a trunk &mdash; the model is carried on many thin shafts
+           rather than a few fat ones.">
+        <label for="shaft">Shaft &oslash;</label>
+        <input type="range" id="shaft" min=".8" max="2.5" step=".1">
+        <span class="num"><input type="number" id="shaft_v" aria-label="Shaft diameter value"><i>mm</i></span>
       </div>
-      <div class="row" data-help="How tall that disc is. 0 leaves the shaft standing on its join
-           cone alone.">
-        <label for="baseh">base height</label>
-        <input type="range" id="baseh" min="0" max="5" step=".1">
-        <span class="num"><input type="number" id="baseh_v" aria-label="base height value"><i>mm</i></span>
+      <div class="row wide" data-help="Shafts lean around whatever is in the way to reach the plate. A
+           contact with no route down at all is left unheld and reported, rather than propped off
+           the sculpt. Supports that start on the model are not implemented yet, so unticking this
+           only lets a blocked shaft stop where it is.">
+        <label for="plateonly">Stand on the plate only</label>
+        <input type="checkbox" id="plateonly" checked>
       </div>
-    </details>
+    </section>
 
-    <details class="fold" data-fold="joincone">
-      <summary>join cone<span class="sp"></span><span class="drift"></span></summary>
+    <section class="part" role="tabpanel" id="part-cone" aria-labelledby="tab-cone" hidden>
+      <h2>From the base up to the shaft</h2>
       <div class="row" data-help="The piece between the base and the shaft. Sized on its own
-           &mdash; it does not grow or shrink with the base above, and it is still there with the
+           &mdash; it does not grow or shrink with the base, and it is still there with the
            base turned off. Never wider than the disc it stands on, since a cone that flared
            outward would be an overhang.">
-        <label for="cone">cone &oslash;</label>
+        <label for="cone">Cone &oslash;</label>
         <input type="range" id="cone" min="0" max="15" step=".5">
-        <span class="num"><input type="number" id="cone_v" aria-label="cone diameter value"><i>mm</i></span>
+        <span class="num"><input type="number" id="cone_v" aria-label="Cone diameter value"><i>mm</i></span>
       </div>
       <div class="row" data-help="How tall the cone is &mdash; how much of the climb from the
            plate up to the shaft it does.">
-        <label for="coneh">cone height</label>
+        <label for="coneh">Cone height</label>
         <input type="range" id="coneh" min="0" max="5" step=".1">
-        <span class="num"><input type="number" id="coneh_v" aria-label="cone height value"><i>mm</i></span>
-      </div>
-    </details>
-
-    <section id="modelsSection" hidden>
-      <h2>models</h2>
-      <p style="color:var(--dim); font-size:11px; margin:0 0 8px">
-        Every model dropped stays loaded. Click one here, or click it in the
-        viewport, to make it the active one — rotation, lift and the build
-        stages all act on whichever model is active.
-      </p>
-      <div id="modelChips" style="display:flex; flex-wrap:wrap; gap:6px"></div>
-    </section>
-
-    <section>
-      <h2>result</h2>
-      <div id="stats">&mdash;</div>
-      <div class="btns" style="margin-top:8px">
-        <button id="resetpoints" disabled>reset contact points</button>
+        <span class="num"><input type="number" id="coneh_v" aria-label="Cone height value"><i>mm</i></span>
       </div>
     </section>
 
-    <section>
-      <h2>download</h2>
-      <div class="row" data-help="STL is one plain mesh (or two, with the box below ticked);
-           slice it with supports switched off. 3MF carries per-object layer heights in one
-           file instead &mdash; the model fine, the supports coarse.">
-        <label for="fmt3mf">3MF, not STL</label>
-        <input type="checkbox" id="fmt3mf">
+    <section class="part" role="tabpanel" id="part-base" aria-labelledby="tab-base" hidden>
+      <h2>What grips the plate</h2>
+      <div class="row" data-help="A disc under every shaft that reaches the plate. Wide enough and
+           neighbouring discs overlap into a single raft, which is what makes a field of thin
+           shafts stay stuck down.">
+        <label for="base">Base &oslash;</label>
+        <input type="range" id="base" min="0" max="15" step=".5">
+        <span class="num"><input type="number" id="base_v" aria-label="Base diameter value"><i>mm</i></span>
       </div>
-      <div class="row" data-help="Write the model and the supports as two separate files instead
-           of one, so a slicer can treat them as separate objects with separate settings &mdash;
-           downloaded one after the other rather than zipped, since that's two plain files a
-           slicer opens directly. Because the model then ships with none of the supports that
-           normally hold it up, a 0.1&times;0.1&times;0.1&nbsp;mm marker cube is added at the
-           plate so a floating model still looks floating instead of like an accidental drop to
-           the bed.">
-        <label for="dlsep">separate support files</label>
-        <input type="checkbox" id="dlsep">
+      <div class="row" data-help="How tall that disc is. 0 leaves the shaft standing on its join
+           cone alone.">
+        <label for="baseh">Base height</label>
+        <input type="range" id="baseh" min="0" max="5" step=".1">
+        <span class="num"><input type="number" id="baseh_v" aria-label="Base height value"><i>mm</i></span>
       </div>
-      <div class="btns" style="margin-top:8px">
-        <button id="download" class="primary" disabled>download</button>
+    </section>
+
+    <section class="part" role="tabpanel" id="part-lift" aria-labelledby="tab-lift" hidden>
+      <h2>Air under the model</h2>
+      <div class="row" data-help="The model floats this far above the plate and hangs off its
+           supports, the way a resin print does. Its underside then gets supported like any
+           other overhang &mdash; no elephant&rsquo;s foot, no squashed first layer. 0 sets it
+           down flat.">
+        <label for="lift">Lift off plate</label>
+        <input type="range" id="lift" min="0" max="20" step=".5">
+        <span class="num"><input type="number" id="lift_v" aria-label="Lift value"><i>mm</i></span>
       </div>
     </section>
   </div>
 
-  <details id="logbox">
-    <summary><span id="logtail">ready</span></summary>
-    <div id="log"></div>
-  </details>
+  <div id="foot">
+    <div id="prog"></div>
+    <div id="stats"></div>
+    <div id="actions">
+      <!-- The only thing in the app that builds supports, and it builds every
+           loaded model in one press — each from its own settings. Pressed again
+           while it is running, it stops the batch. See `generate` in app.js. -->
+      <div id="genwrap">
+        <button id="generate" type="button" aria-describedby="gentip" disabled>
+          <span class="spinner" aria-hidden="true"></span><span id="genlabel">Generate supports</span>
+        </button>
+        <div id="gentip" class="bubble" role="tooltip"></div>
+      </div>
+      <div id="dl">
+        <button id="download" type="button" disabled>
+          <svg viewBox="0 0 16 16"><path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.6 13.4h10.8"/></svg><span id="dllabel">Download</span>
+        </button>
+        <details id="dlmore">
+          <summary aria-label="Download options" title="Download options"><svg viewBox="0 0 16 16"><path d="m4 10 4-4 4 4"/></svg></summary>
+          <div class="bubble">
+            <div class="row" data-help="STL is one plain mesh (or two, with the box below ticked);
+                 slice it with supports switched off. 3MF carries per-object layer heights in one
+                 file instead &mdash; the model fine, the supports coarse.">
+              <label for="fmt3mf">3MF, not STL</label>
+              <input type="checkbox" id="fmt3mf">
+            </div>
+            <div class="row" data-help="Write the model and the supports as two separate files instead
+                 of one, so a slicer can treat them as separate objects with separate settings &mdash;
+                 downloaded one after the other rather than zipped, since that&rsquo;s two plain files a
+                 slicer opens directly. Because the model then ships with none of the supports that
+                 normally hold it up, a 0.1&times;0.1&times;0.1&nbsp;mm marker cube is added at the
+                 plate so a floating model still looks floating instead of like an accidental drop to
+                 the bed.">
+              <label for="dlsep">Supports as a separate file</label>
+              <input type="checkbox" id="dlsep">
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+    <details id="logbox">
+      <summary><span id="logtail">Ready</span></summary>
+      <div id="log"></div>
+    </details>
+  </div>
 </aside>
+
+<dialog id="helpbox" aria-labelledby="helptitle">
+  <form method="dialog"><button class="plain">Close</button></form>
+  <h2 id="helptitle">Controls and colours</h2>
+  <div class="cols">
+    <div>
+      <h3>On the canvas</h3>
+      <dl>
+        <dt>Drag</dt><dd>orbit; scroll to zoom, right-drag to pan</dd>
+        <dt>Click a model</dt><dd>select it. The selected one is solid, the rest are dim</dd>
+        <dt>Shift-click it</dt><dd>add a support there</dd>
+        <dt>Click a contact</dt><dd>delete it, with Contact points showing</dd>
+        <dt>Rotate</dt><dd>drag a ring, or type the degrees</dd>
+        <dt>Move</dt><dd>drag the selected model across the mat</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>Colours</h3>
+      <dl>
+        <dt><i class="sw" style="--c:var(--c-model)"></i>Grey</dt><dd>model</dd>
+        <dt><i class="sw" style="--c:var(--c-support)"></i>Orange</dt><dd>supports</dd>
+        <dt><i class="sw dot" style="--c:var(--c-point)"></i>Blue</dt><dd>contact point, held</dd>
+        <dt><i class="sw dot" style="--c:var(--c-dropped)"></i>Red</dt><dd>unsupported: nothing could reach it</dd>
+        <dt><i class="sw checker"></i>Checker</dt><dd>steeper than the overhang angle</dd>
+        <dt><i class="sw ring" style="--c:var(--c-gizmo-x)"></i>X <i class="sw ring" style="--c:var(--c-gizmo-y);margin-left:6px"></i>Y <i class="sw ring" style="--c:var(--c-gizmo-z);margin-left:6px"></i>Z</dt><dd>rotation rings</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>Keys</h3>
+      <dl>
+        <dt><kbd>G</kbd></dt><dd>generate supports, or stop</dd>
+        <dt><kbd>R</kbd> <kbd>M</kbd></dt><dd>rotate, move</dd>
+        <dt><kbd>F</kbd></dt><dd>bring everything into view</dd>
+        <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>undo a contact point edit</dd>
+        <dt><kbd>Esc</kbd></dt><dd>put the tool away</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>In the panel</h3>
+      <dl>
+        <dt>Drawing</dt><dd>click a part to get its dials</dd>
+        <dt>Tick on a slider</dt><dd>where the preset has it</dd>
+        <dt>Dot on a part</dt><dd>changed from the preset</dd>
+        <dt>Mat</dt><dd>numbered in millimetres</dd>
+      </dl>
+    </div>
+  </div>
+</dialog>
 
 <script type="importmap">
 { "imports": { "three": "./three.module.js" } }

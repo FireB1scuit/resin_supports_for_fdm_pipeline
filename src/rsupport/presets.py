@@ -7,7 +7,8 @@ nozzles rescales the whole support system coherently instead of leaving a
 The anchor values come from the Resin2FDM documentation, which is the closest
 thing to a published spec for "resin-style supports that survive on FDM":
 
-    shaft     1.2 - 2.0 mm   (start at 1.5 if they snap)
+    shaft     1.2 - 2.0 mm   (try 1.5 if they snap)
+    column    1.0 - 1.4 mm   on *average* over its height works for most people
     tip       0.3 - 0.6 mm   (as small as the printer can reliably print)
     links     diagonal, so isolated shafts hold each other up
     supports sliced at ~2x the model's layer height
@@ -33,6 +34,7 @@ _SHAFT_MAX = 2.0
 def from_nozzle(
     nozzle_diameter: float = 0.2,
     layer_height: float | None = None,
+    shaft_diameter: float | None = None,
     **overrides,
 ) -> SupportParams:
     """Build a full parameter set for a given nozzle.
@@ -42,6 +44,10 @@ def from_nozzle(
             0.4 works but is less forgiving.
         layer_height: mm for the model itself. Defaults to 40% of the nozzle,
             clamped to the 0.08-0.12 range the docs recommend for minis.
+        shaft_diameter: mm at the foot of a shaft, instead of the one the
+            nozzle suggests. Everything sized off the shaft — its taper, the
+            arms, the tip length — follows, which overriding
+            ``shaft_lower_diameter`` alone would not do.
         **overrides: any SupportParams field, applied last.
     """
     n = float(nozzle_diameter)
@@ -52,7 +58,8 @@ def from_nozzle(
         layer_height = min(0.12, max(0.08, round(n * 0.4, 3)))
 
     tip = _clamp(n * _TIP_RATIO, _TIP_MIN, _TIP_MAX)
-    shaft = _clamp(n * _SHAFT_RATIO, _SHAFT_MIN, _SHAFT_MAX)
+    nominal = _clamp(n * _SHAFT_RATIO, _SHAFT_MIN, _SHAFT_MAX)
+    shaft = nominal if shaft_diameter is None else float(shaft_diameter)
     link = _clamp(n * _LINK_RATIO, n * 2.0, shaft * 0.8)
 
     params = SupportParams(
@@ -70,8 +77,9 @@ def from_nozzle(
         # the build plate instead, and a plate needs the same square
         # millimetres of contact whatever is extruding onto it.
         # A tip cannot bridge, so points must sit closer together than the
-        # printer's reliable bridging distance.
-        max_unsupported_span=round(max(4.0, shaft * 4.0), 3),
+        # printer's reliable bridging distance. That is the nozzle's doing, so
+        # it answers to the nozzle's own shaft and not to a chosen one.
+        max_unsupported_span=round(max(4.0, nominal * 4.0), 3),
         # --- routing and collision ---
         # Clearance has to clear the printer's own imprecision, so it scales
         # with the nozzle rather than being a fixed gap.
@@ -98,7 +106,17 @@ def _clamp(v: float, lo: float, hi: float) -> float:
 
 #: Named presets surfaced in the UI.
 PRESETS: dict[str, SupportParams] = {
-    "mini_0.2": from_nozzle(0.2),
+    # The default. Its shaft is fatter than the 1.2 mm the nozzle alone suggests,
+    # because the figure that matters is the average over a shaft's height and
+    # ours taper: 1.2 mm at the foot averages 0.93, under the 1.0 - 1.4 mm that
+    # the Resin2FDM walkthrough (tested on 0.2 and 0.25 mm nozzles, Bambu A1 and
+    # Neptune 3 Pro) says to aim a finished column at. 1.5 averages 1.16 and is
+    # also what its FAQ says to try when supports snap. The tip stays at 0.3: the
+    # same FAQ calls thick supports with thin tips "a very common and effective
+    # combination", and it is the tip that leaves the scar.
+    #   https://www.clonecore.net/docs/r2fdm/walkthrough
+    #   https://www.clonecore.net/docs/r2fdm/faq-glossary
+    "mini_0.2": from_nozzle(0.2, shaft_diameter=1.5),
     "mini_0.25": from_nozzle(0.25),
     "mini_0.4": from_nozzle(0.4),
     # Fatter and further apart: fewer scars to clean, less reliable on fine detail.
@@ -111,7 +129,7 @@ PRESETS: dict[str, SupportParams] = {
     # 0.2 mm nozzle, ~0.08 mm model layers, 1.2-2.0 mm final support width,
     # 0.3-0.6 mm tips releasing cleanly off a matte/satin PLA like eSun's —
     # are exactly what `from_nozzle(0.2)` already derives, so this is that
-    # preset under a name that pins the printer/filament pairing it was
+    # derivation, 1.2 mm shaft included, under a name that pins the printer/filament pairing it was
     # actually tuned and printed on, rather than duplicating its geometry.
     "esun_pla_02_A1m": from_nozzle(0.2),
 }

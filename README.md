@@ -131,10 +131,9 @@ Two honest caveats:
 
 - It uses a different collision backend (see
   [Known limits](#known-limits)), which is slightly more cautious about where a
-  support may stand. On a dense preset it leaves a couple more contacts unheld
-  than the desktop app does — 29 against 26, on the sample mini. It never
-  places a support *through* the model; the difference only ever goes the safe
-  way.
+  support may stand. On a dense preset it can leave a few more or a few fewer
+  contacts unheld than the desktop app does — 6 against 9, on the sample mini
+  set down flat. It never places a support *through* the model.
 - It needs a reasonably current browser: Chrome/Edge 80+, Safari 15+, or
   **Firefox 114+**. Older Firefox cannot start the worker it runs in.
 
@@ -154,56 +153,64 @@ Merging to the default branch publishes it automatically via
 ## The workflow
 
 1. **Pose your model first.** Rotate it in whatever tool you like so it stands
-   the way you want it printed, and export. This tool does not rotate it for
-   you — it uses the pose exactly as authored, and floats it above the plate.
+   the way you want it printed, and export. This tool does not choose a pose for
+   you — it uses the file's exactly as authored, and floats it above the plate.
+   **Rotate** turns it by hand once it is loaded.
 2. **Drop the STL onto the page** (or click to browse). `.stl`, `.obj`, `.ply`,
-   `.3mf` and `.off` all load.
+   `.3mf` and `.off` all load, several at once if you like. **Add a model** puts
+   another beside the ones already there.
 3. The first run happens on its own — it finds the overhangs and islands, places
    contact points, builds the supports. A few hundred milliseconds for a typical
-   mini. The log at the bottom right tells you what it did and flags anything odd.
+   mini. The line at the bottom of the panel says what it did; **Log** opens the rest.
 4. **Look at it, adjust, press generate, download.** Nothing after that first run
    rebuilds by itself: moving a dial marks the scaffold on screen as out of date
-   and the **generate** button top-right builds the new one.
+   and **Generate supports**, at the foot of the panel, builds the new one.
 
 ## Reading the viewport
 
-Buttons top-left toggle each layer:
+The model stands on a cutting mat ruled every 10 mm and numbered along its edges,
+so you can read its size straight off it. The buttons at the bottom left show or
+hide each layer on every model at once, and carry the colour of what they show:
 
 | | |
 |---|---|
-| **model** | the miniature, grey |
-| **supports** | the generated geometry, orange |
-| **contact points** | a dot at every point a support touches, in two reds. **Off by default — turn it on to edit supports** |
-| **wireframe** | see through the model |
+| **Models** | the miniature, grey. The selected one is solid, the rest are dim |
+| **Supports** | the generated geometry, orange |
+| **Contact points** | a dot at every point a support touches. **Off by default — turn it on to edit supports** |
+| **Overhangs** | a yellow and black checker on the faces steeper than the overhang angle |
+| **Wireframe** | see through the model |
 
-Drag to orbit, scroll to zoom.
+Drag to orbit, scroll to zoom, right-drag to pan. **Fit**, **Front**, **Side** and
+**Top** at the bottom right bring the view back. **Help** lists every gesture and
+shortcut.
 
-Top-right is **generate**, which is the only thing that builds a scaffold.
+**Generate supports** is the only thing that builds anything.
 
 | It looks like | It means |
 |---|---|
-| dimmed | nothing loaded yet |
-| dark, outlined | what you are looking at is what the dials say |
-| **bright white, with a dot** | you have changed something; the scaffold on screen is the old answer |
+| faded | nothing loaded yet |
+| outlined | what you are looking at is what the dials say |
+| **solid green** | you have changed something; the supports on screen are the old answer |
 | spinning, naming a stage | it is building. **Press it again to stop** |
 
 Stopping is immediate on the local app. On the hosted site the pipeline runs
 inside the tab on a single thread, so it finishes the stage it is in first and
 the button says `stopping` until it does.
 
-The two reds are the whole point of that third toggle:
+Contact points come in two colours, and the difference is the whole point of them:
 
 | | |
 |---|---|
-| faded red | a contact that got a support |
-| solid deep red, slightly larger | a contact **nothing could reach** — that overhang is going to print unheld |
+| pale blue | a contact that got a support |
+| solid red, slightly larger | a contact **nothing could reach** — that overhang is going to print unheld |
 
 Held points are washed out deliberately: there are hundreds of them and they are
 covering the surface you are trying to look at. The unheld ones are usually a
 handful, and they are the ones worth doing something about — raise **strut
 lean**, drop the **lift**, or delete the point and shift-click a replacement
-somewhere with a clearer run down to the plate. The count is in the stats panel
-too, but a number in a sidebar does not tell you *where*.
+somewhere with a clearer run down to the plate. The panel counts them, and **Show
+them** beside the count turns the layer on, since a number does not tell you
+*where*.
 
 ## Editing supports by hand
 
@@ -216,21 +223,27 @@ The automatic placement is a starting point, not a verdict.
 
 Either edit takes effect on screen at once and marks the scaffold out of date;
 pressing **generate** rebuilds the geometry alone, which takes well under a
-second. **ctrl-Z** walks back through hand edits.
+second. **Undo**, or **ctrl-Z**, walks back through hand edits, and **Reset my
+edits** under Contacts throws them all away.
 
 ## The controls
+
+The settings are a drawing of a support, to scale. Click a part of it, or its name,
+to get that part's dials; the drawing follows them as they move. A dot beside a
+part means something in it is off the preset, the tick on a slider is where the
+preset has it, and the arrow at the end of a row puts that one dial back.
 
 | Control | What it does | Reach for it when |
 |---|---|---|
 | **preset** | swaps the whole parameter set for a nozzle | you change nozzles |
 | **lift off plate** | how far the model floats above the bed, 0–20 mm | the underside matters and you want it held rather than squashed (raise); you want the model printed flat on the plate (0) |
-| **parenting** | how many tips share one shaft | fewer feet to snap off (raise); shorter, more direct arms (lower) |
+| **sharing** | how many tips share one shaft | fewer feet to snap off (raise); shorter, more direct arms (lower) |
 | **strut lean** | how far anything may tilt off vertical | a shaft cannot get around an obstacle (raise), or leaning struts are failing to print (lower) |
 | **tip ø** | how wide the support is where it touches | supports snap off during the print (raise) or leave visible scars (lower) |
 | **shaft ø** | thickness of the vertical strut | shafts snap or wobble (raise) |
 | **spacing** | how far apart contact points sit | too many supports to clean up (raise), or an overhang sags (lower) |
 | **overhang** | the angle at which a face is judged to need support | steep walls are being supported unnecessarily (lower) or a shallow slope droops (raise) |
-| **tip style** | conical or spherical contact | spherical snaps off cleaner but grips less |
+| **tip shape** | conical or spherical contact | spherical snaps off cleaner but grips less |
 | **cross-links** | diagonal struts between slender shafts | turn off only if removal is a nightmare — they exist so tips can stay thin |
 | **link ø** | thickness of those struts | the lattice flexes (raise); it is fighting you at cleanup (lower) |
 | **max span** | furthest apart two shafts may be and still be linked | outlying shafts stand unbraced (raise); links are stretching across gaps you want left open (lower) |
@@ -238,14 +251,14 @@ second. **ctrl-Z** walks back through hand edits.
 | **start height** | how far up the scaffold the links begin, measured from the plate | the bottom of the lattice is tangled up with the raft, or you want the first cut to be an easy one (raise). 0 starts them inside the feet, where they cost nothing |
 | **link angle** | how steeply a link climbs, above horizontal | shallower spans further per millimetre of rise, steeper packs the lattice tighter. Only moves inside the band that prints — 40–50° at the default overhang limit — and is clamped there |
 | **headroom** | clear air kept below the shaft tops | you cannot get a blade in under the model (raise). It comes out of the height a link has to work with, so it drops links on short supports first |
-| **supports from plate only** | every support must reach the bed; one that cannot is left unheld and reported | leave it on. Unticking it only lets a blocked shaft stop where it is — supports that *start* on the model are not implemented yet |
+| **stand on the plate only** | every support must reach the bed; one that cannot is left unheld and reported | leave it on. Unticking it only lets a blocked shaft stop where it is — supports that *start* on the model are not implemented yet |
 | **base ø** | width of the disc each shaft stands on | supports peel off the plate mid-print (raise); the raft is welded to the bed and impossible to remove (lower) |
 | **base height** | how tall that disc is | the same trade, but height buys grip without eating more bed area |
 
 None of these rebuild anything on their own — move as many as you like, then
 press **generate** once. What that press costs depends on the most expensive
-thing you touched. **tip ø**, **shaft ø**, **tip style**, any of the
-**cross-link** controls, **supports from plate only** and either **base**
+thing you touched. **tip ø**, **shaft ø**, **tip shape**, any of the
+**cross-link** controls, **stand on the plate only** and either **base**
 dimension rebuild the geometry only, which is fast. **spacing** and **overhang**
 re-decide where the supports go, which takes a moment longer. **lift** moves the
 model, so it does both — the model itself follows the slider straight away, and
@@ -257,24 +270,25 @@ since that one was built for a pose the model is no longer in.
 
 ## Orientation (optional)
 
-The panel shows *"The model is used exactly as posed in the file"* — that is the
-default and usually what you want.
+The model is used exactly as posed in the file. **Rotate** puts three rings on the
+selected model — drag one, or type the degrees — and **File's pose** puts it back.
 
-- **try auto-orient** scores candidate poses and applies the best, then offers
-  the runners-up as buttons. It tries to keep supports off the detailed side.
-- **file's pose** puts it back.
-
-Treat this as a second opinion. It has a known weakness: a model with a flat
-base almost always wins on stability, so the tilted poses that would move
-supports onto a figure's back rarely get chosen.
+The command line can also score candidate poses for you with `--auto-orient`,
+which tries to keep supports off the detailed side. Treat that as a second
+opinion. It has a known weakness: a model with a flat base almost always wins on
+stability, so the tilted poses that would move supports onto a figure's back
+rarely get chosen.
 
 ## Downloading
 
-| Button | You get | Slice it with |
+The arrow beside **Download** opens two options, and the button says what it is
+about to save.
+
+| Options | You get | Slice it with |
 |---|---|---|
-| **3MF** | one file, two objects, per-object settings already applied | supports **off** — the layer heights are already set |
-| **STL** | model and supports welded into one mesh | supports **off** |
-| **both** | a zip of two separate STLs | your own arrangement |
+| **3MF, not STL** | one file, two objects, per-object settings already applied | supports **off** — the layer heights are already set |
+| neither | an STL, model and supports welded into one mesh | supports **off** |
+| **Supports as a separate file** | the model and the supports as two files | your own arrangement |
 
 **3MF is the one to use.** It carries the miniature and the supports as separate
 objects, with the miniature set to 0.08 mm layers and the supports to 0.16 mm
@@ -351,7 +365,7 @@ Useful flags for `supports`:
 
 | Name | Nozzle | Model layer | Tip ø | Shaft ø | Spacing | Overhang |
 |---|---|---|---|---|---|---|
-| `mini_0.2` *(default)* | 0.2 | 0.08 | 0.30 | 1.2 | 3.0 | 45° |
+| `mini_0.2` *(default)* | 0.2 | 0.08 | 0.30 | 1.5 | 3.0 | 45° |
 | `mini_0.25` | 0.25 | 0.10 | 0.375 | 1.5 | 3.0 | 45° |
 | `mini_0.4` | 0.4 | 0.12 | 0.60 | 2.0 | 3.0 | 45° |
 | `mini_0.2_sparse` | 0.2 | 0.08 | 0.40 | 1.2 | 4.5 | 45° |
@@ -362,11 +376,11 @@ Useful flags for `supports`:
 
 | Symptom | Try |
 |---|---|
-| Supports snap off mid-print | raise **shaft ø** toward 1.5 mm; keep cross-links on; slow the outer wall to 35–40 mm/s |
+| Supports snap off mid-print | raise **shaft ø** toward 1.8 mm; keep cross-links on; slow the outer wall to 35–40 mm/s |
 | Ugly scars after removal | lower **tip ø** toward 0.3 mm; set support interface layers to 1 |
-| Supports won't come off | lower **shaft ø**, switch tip style to spherical, or turn cross-links off |
+| Supports won't come off | lower **shaft ø**, switch **tip shape** to spherical, or turn cross-links off |
 | Far too many supports | raise **spacing**, or lower **overhang** so fewer faces qualify; try `mini_0.2_sparse` |
-| Too many separate feet to snap off | raise **parenting** — more tips will share a shaft |
+| Too many separate feet to snap off | raise **sharing** — more tips will share a shaft |
 | An overhang sagged | lower **spacing**, raise **overhang**; or shift-click extra supports exactly where it drooped |
 | A thin part printed in mid-air | that region had no support — shift-click to add one; report it, islands are meant to be caught automatically |
 | Log says *"N contact point(s) left unsupported"* | nothing could be routed to the plate from there. Raise **strut lean** so a shaft can travel further sideways per layer, lower the model's **lift** so there is more room beside it, or shift-click a support somewhere with a clearer run down |
@@ -812,11 +826,11 @@ it exactly as the cover storeys do; stacking links does not undo the arrangement
 Every rung leans the same way — uphill toward increasing x — so a storey reads as
 a row rather than a scribble.
 
-`SupportBuild.n_braces`, and the **N links** in the UI, count *struts*. A pair
+`SupportBuild.n_braces`, and the **N cross-links** in the UI, count *struts*. A pair
 tied at four heights is four links to look at and four to cut.
 
 **Serving the UI.** The static assets go out with `Cache-Control: no-cache`. The
-sidebar and the script that drives it are two files, this is a tool people leave
+page and the script that drives it are two files, this is a tool people leave
 open across restarts, and a browser left to its own freshness guess may pair a new
 `index.html` with a cached `app.js` — which puts controls on screen with nothing
 listening to them. They move, they show their value, and nothing happens, which
@@ -888,8 +902,12 @@ support layer   = 2 · layer_height
 
 The 1.5 on the tip is "at least about one and a half extrusion widths, or the
 printer cannot lay it down at all"; the 6.0 on the shaft is what puts a 0.2 mm
-nozzle on the 1.2 mm shaft the Resin2FDM documentation recommends. Change the
+nozzle on the 1.2 mm shaft the Resin2FDM documentation starts from. Change the
 nozzle and the whole support system rescales coherently.
+
+The default preset then asks for a 1.5 mm shaft instead. Ours taper, and the same
+documentation gives its target — 1.0 to 1.4 mm — for the *average* column: 1.2 mm
+at the foot averages 0.93, and 1.5 averages 1.16.
 
 The base — 5 mm wide, 2 mm tall — is the one dimension deliberately left out of
 that. It is not a feature the nozzle has to draw, it is a footprint on a piece of
