@@ -2,8 +2,9 @@
 
 This module owns two things: the shell primitives every part of a support is
 lofted from, and :func:`build_supports`, the stage-3 entry point the CLI, the
-web app and the tests all call. The scaffold itself is planned and assembled in
-:mod:`rsupport.resin`.
+web app and the tests all call. What gets built is planned and assembled in
+:mod:`rsupport.resin`, the scaffold, or in :mod:`rsupport.tree` when
+``params.support_style`` asks for trees.
 
 The one rule everything here bends to
 -------------------------------------
@@ -541,6 +542,11 @@ def build_supports(
 
     # Imported here rather than at module scope: resin.py lofts its geometry
     # from the primitives above, so a top-level import would be circular.
+    if params.support_style == "tree":
+        from .tree import build_tree
+
+        return build_tree(mesh, points, params, ray=ray)
+
     from .resin import build_resin
 
     return build_resin(mesh, points, params, ray=ray)

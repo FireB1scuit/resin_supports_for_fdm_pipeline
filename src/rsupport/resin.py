@@ -400,7 +400,13 @@ def _plan_shafts(field: AvoidanceField, ray: DownRay, points, params: SupportPar
 
     shafts = _absorb_neighbours(field, ray, shafts, params)
 
-    n_stranded = len(dropped) - n_unreachable
+    warnings += dropped_warnings(n_unreachable, len(dropped) - n_unreachable, params)
+    return shafts, dropped, warnings
+
+
+def dropped_warnings(n_unreachable: int, n_stranded: int, params: SupportParams) -> list[str]:
+    """What to tell somebody about contacts that got no support, and why."""
+    warnings = []
     if n_unreachable:
         warnings.append(
             f"{n_unreachable} contact point(s) could not be reached by a tip from any direction"
@@ -417,7 +423,7 @@ def _plan_shafts(field: AvoidanceField, ray: DownRay, points, params: SupportPar
             "supports are restricted to the build plate; starting them on the model "
             "is not implemented yet"
         )
-    return shafts, dropped, warnings
+    return warnings
 
 
 def _absorb_neighbours(
@@ -1418,16 +1424,23 @@ def _link_ends(a: Shaft, b: Shaft, z: float, tan_a: float, hi: float):
     is wherever it stands. A *routed* shaft is not: its axis has moved by the
     time the link meets it, so the horizontal span — and therefore the vertical
     run that keeps the link at ``angle`` — depends on the very heights being
-    solved for. Both shafts lean by at most one ``max_move`` per layer, so the
-    dependence is weak and a couple of passes settle it.
+    solved for. A straight shaft settles in one pass. One leaning away from the
+    link at the routing limit closes in on the answer by only a tenth or so a
+    pass, so this goes on until it *has* settled: stopping early leaves the link
+    at whatever angle it had got to, which on a sculpt that bends its shafts was
+    up to 5 degrees past what prints.
     """
     p0 = np.append(a.xy_at(z), z)
     z1 = z
-    for _ in range(3):
-        span = float(np.linalg.norm(b.xy_at(z1) - p0[:2]))
-        z1 = z + span * tan_a
+    for _ in range(200):
+        last = z1
+        z1 = z + float(np.linalg.norm(b.xy_at(z1) - p0[:2])) * tan_a
         if z1 > hi:
             return None
+        if abs(z1 - last) < 1e-6:
+            break
+    else:
+        return None  # a shaft with a kink there can have it hop back and forth
     p1 = np.append(b.xy_at(z1), z1)
     if z1 - z <= _EPS:
         return None
