@@ -46,7 +46,6 @@ from .raycast import DownRay
 from .resin import (
     Shaft,
     _elbow,
-    _foot_radius,
     _gather,
     _make_shaft,
     _rings_at_every_bend,
@@ -54,6 +53,7 @@ from .resin import (
     _strut_clear,
     dropped_warnings,
     furthest_step,
+    mesh_standing,
 )
 from .supports import LineXY, PathXY, foot_profile, make_joint, mesh_rings, rings_on_axis, tip_profile
 from .types import SupportBuild, SupportParams, SupportPoint
@@ -459,12 +459,10 @@ def _branch_mesh(b: Branch, field, params: SupportParams, joints: list) -> trime
         foot_h = min(params.foot_height, budget)
         cone_h = min(params.join_cone_height, max(0.0, budget - foot_h))
         total = foot_h + cone_h
-        shaft = Shaft(path=rows[:, :3], on_model=False)
         r = float(np.interp(total, rows[:, 2], rows[:, 3]))
         # Standing as proud of the trunk as it does of a shaft.
         cone = r + max(0.0, params.join_cone_diameter - params.shaft_lower_diameter) * 0.5
-        disc = max(r, _foot_radius(shaft, total, field, params, max(cone, params.foot_diameter * 0.5)))
-        cone = max(r, _foot_radius(shaft, total, field, params, cone))
+        disc = max(cone, params.foot_diameter * 0.5)
         profile = list(foot_profile(0.0, foot_h, disc, r, cone_h, cone * 2.0))
         end = profile[-1][0]
         profile += [(float(z), float(q)) for z, q in rows[:, 2:4] if z > end + _EPS]
@@ -482,6 +480,8 @@ def _branch_mesh(b: Branch, field, params: SupportParams, joints: list) -> trime
     line = LineXY(b.elbow, contact + np.array([0.0, 0.0, params.tip_penetration]))
     tip = tip_profile(float(contact[2]), tip_len, params, params.arm_diameter * 0.5)
     rings.append(rings_on_axis(line, tip)[1:])
+    if b.into is None:
+        return mesh_standing(np.vstack(rings), axis, foot_h, end, field, params)
     return mesh_rings(np.vstack(rings), params.ring_sections)
 
 

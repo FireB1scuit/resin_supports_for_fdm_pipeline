@@ -464,7 +464,7 @@ _CUT_RANGE = {
 }
 
 
-def cut_params(how: dict | None) -> cutting.CutParams:
+def cut_params(how: dict | None, params: SupportParams) -> cutting.CutParams:
     """A request's cut settings, checked. Anything left out, or None, is worked out."""
     how = {k: v for k, v in (how or {}).items() if v is not None}
     if how.get("shape", "flat") not in ("flat", "organic"):
@@ -484,6 +484,7 @@ def cut_params(how: dict | None) -> cutting.CutParams:
     for key in ("keyed", "here"):
         if key in how:
             how[key] = bool(how[key])
+    how.setdefault("clearance", cutting.joint_defaults(params, 1.0)["clearance"])
     return cutting.CutParams().with_(**how)
 
 
@@ -509,7 +510,7 @@ def find_section(
 ) -> dict:
     """What a cut would go through: round the limb at `point`, or where it is told."""
     params = resolve_params(session, **patch)
-    wanted = cut_params(how)
+    wanted = cut_params(how, params)
     if session.oriented is None:
         raise StageError(409, "orient the model first")
     if point is not None:
@@ -556,7 +557,8 @@ def run_cut(
     t0 = time.perf_counter()
     try:
         done = cutting.cut(
-            session.oriented, _vector(centre, "centre"), _direction(normal), cut_params(how), params
+            session.oriented, _vector(centre, "centre"), _direction(normal),
+            cut_params(how, params), params,
         )
     except cutting.CutError as exc:
         raise StageError(422, str(exc)) from exc
@@ -604,11 +606,11 @@ def run_fit_test(
     **patch: Any,
 ) -> dict:
     """Add the block that finds this printer's own clearance to the workspace."""
-    wanted = cut_params(how)
-    if wanted.connector == "none":
-        raise StageError(400, "a plain cut has nothing to fit")
     base = store.get(sid) if sid else Session(id="", original=trimesh.Trimesh(), params=presets.get())
     params = resolve_params(base, **patch).with_(lift_height=0.0)
+    wanted = cut_params(how, params)
+    if wanted.connector == "none":
+        raise StageError(400, "a plain cut has nothing to fit")
     block, gaps = cutting.fit_test(wanted, params)
     piece = _piece(Session(id="", original=block, params=params, upload_name="fit"), block, params, "test")
     store.put(piece)
@@ -703,12 +705,12 @@ def run_pose(
         joint.moved = True
         v = (np.asarray(posed.vertices) - joint.shift) @ joint.turn
         session.original = trimesh.Trimesh(v, posed.faces, process=False)
-    else:
-        if joint.moved:
-            session.history.pop()
+        _stand(session)
+    elif joint.moved:
+        session.history.pop()
         joint.moved = False
         session.original = joint.original
-    _stand(session)
+        _stand(session)
     return {
         "elapsed": time.perf_counter() - t0,
         "warnings": warnings,

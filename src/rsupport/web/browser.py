@@ -107,14 +107,22 @@ class Router:
         self,
         method: str,
         path: str,
-        body: dict[str, Any] | None = None,
+        body: dict[str, Any] | str | None = None,
         data: bytes | None = None,
         filename: str | None = None,
     ) -> Response:
-        """Dispatch one request. Never raises for an expected failure."""
+        """Dispatch one request. Never raises for an expected failure.
+
+        `body` is JSON text from the worker, or a dict from Python.
+        """
         method = method.upper()
         split = urlsplit(path)
         query = parse_qs(split.query)
+        if isinstance(body, str):
+            try:
+                body = json.loads(body)
+            except ValueError:
+                return Response(400, {"detail": "the request was not valid JSON"})
         try:
             return self._dispatch(method, split.path, body or {}, data, filename, query)
         except StageError as exc:

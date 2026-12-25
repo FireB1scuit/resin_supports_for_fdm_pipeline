@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { OrbitControls } from './OrbitControls.js';
 import { STLLoader } from './STLLoader.js';
 import { api, postJSON, download, isServerless, onProgress, warmUp } from './transport.js';
-import { drawAnatomy, PARTS } from './anatomy.js';
+import { drawAnatomy, partsFor, PARTS } from './anatomy.js';
+import { createShaping } from './shaping.js';
 
 // ---------------------------------------------------------------- state
 //
@@ -41,6 +42,9 @@ const state = {
   //: screen when the dropdown was touched.
   presetName: null,
   busy: false,
+  //: Models that were cut up, by sid: the model itself, put away whole, and the
+  //: sids of the pieces standing in for it. This is what undoing a cut undoes.
+  cuts: new Map(),
   //: A fixed spacing scheme, not a bin-packing one: each new model's group is
   //: shifted just far enough clear of the one before it. Good enough to keep
   //: several test models from overlapping in the viewport; it is a client-side
@@ -78,6 +82,12 @@ class ModelEntry {
     this.points = [];
     this.dropped = new Set();
     this.history = [];
+    //: Joints posed on this model so far, each one press of undo.
+    this.poses = 0;
+    //: The model this one was cut out of, if it was.
+    this.cutFrom = null;
+    //: Stands in for modelMesh while a joint is being moved (shaping.js).
+    this.posing = null;
 
     this.params = null;
     //: This model's own dial values, in the shape `overrides()` returns.
@@ -375,6 +385,7 @@ const HEARTBEAT_MS = 500;
 let awakeUntil = 0;
 let lastDraw = -Infinity;
 let flight = null;       // a camera move in progress — see lookFrom
+let glides = [];         // pieces of a cut on their way apart — see slideInto
 
 function wake() { awakeUntil = performance.now() + AWAKE_MS; }
 
@@ -387,7 +398,7 @@ function tick() {
   requestAnimationFrame(tick);
   const now = performance.now();
   const resized = resize();
-  const flying = fly(now);
+  const flying = fly(now) | glide(now);
   const moved = controls.update() || flying;
   if (!resized && !moved && now > awakeUntil && now - lastDraw < HEARTBEAT_MS) return;
   lastDraw = now;
@@ -513,7 +524,12 @@ function fitPlate(m) {
 /** The box round every loaded model, down to the plate they stand over. */
 function plateBounds() {
   const box = new THREE.Box3();
-  for (const m of state.models.values()) if (m.modelMesh) box.expandByObject(m.modelMesh);
+  for (const m of state.models.values()) {
+    if (!m.modelMesh) continue;
+    // Asked straight after a model is moved, before a frame has been drawn.
+    m.group.updateWorldMatrix(true, true);
+    box.expandByObject(m.modelMesh);
+  }
   if (!box.isEmpty()) box.min.z = Math.min(box.min.z, 0);
   return box;
 }
@@ -598,6 +614,37 @@ function fly(now) {
   if (t === 1) flight = null;
   return true;
 }
+//
+// The other thing that moves by itself. A cut model comes apart on screen: each
+// piece starts where it was in the whole and slides to its own place on the mat,
+// which says what just happened better than the pieces turning up apart would.
+//
+const GLIDE_MS = 520;
+
+function slideInto(m, from) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  glides.push({ m, from, to: m.group.position.clone(), t0: performance.now() });
+  m.group.position.copy(from);
+}
+
+function glide(now) {
+  if (!glides.length) return false;
+  for (const g of glides) {
+    const t = Math.min((now - g.t0) / GLIDE_MS, 1);
+    g.m.group.position.lerpVectors(g.from, g.to, 1 - (1 - t) ** 3);
+    g.done = t === 1;
+  }
+  glides = glides.filter((g) => !g.done);
+  renderer.shadowMap.needsUpdate = true;
+  return true;
+}
+
+/** Finish any slide at once, before something reads where a model stands. */
+function landAll() {
+  for (const g of glides) g.m.group.position.copy(g.to);
+  glides = [];
+}
+
 // Taking hold of the view ends the move: it is the user's camera.
 for (const ev of ['pointerdown', 'wheel']) canvas.addEventListener(ev, () => { flight = null; }, { passive: true });
 
@@ -614,6 +661,7 @@ document.querySelectorAll('[data-view]').forEach((b) => {
  *  pipeline ever sees it. The first model is left at its native position, so
  *  a single-model session looks exactly as it always did. */
 function layoutNewModel(m) {
+  landAll();
   const box = new THREE.Box3().setFromObject(m.modelMesh);
   if (state.order.length <= 1) {
     state.layoutRight = box.max.x;
@@ -681,14 +729,15 @@ function applyVisibility() {
   for (const m of state.models.values()) {
     const isActive = m.sid === state.activeSid;
     if (m.modelMesh) {
-      m.modelMesh.visible = show.model;
+      m.modelMesh.visible = show.model && !m.posing;
       m.modelMesh.material = isActive ? MAT.model : MAT.modelInactive;
     }
     if (m.supportMesh) {
       m.supportMesh.visible = show.supports;
       m.supportMesh.material = isActive ? MAT.supports : MAT.supportsInactive;
     }
-    if (m.overhangMesh) m.overhangMesh.visible = show.overhang;
+    if (m.posing) m.posing.visible = show.model;
+    if (m.overhangMesh) m.overhangMesh.visible = show.overhang && !m.posing;
     // Contact markers keep one material either way. They are already the most
     // washed-out thing on screen, and the red unheld ones are news whichever
     // model they are on — that is a fact about the build, not about which
@@ -831,9 +880,14 @@ async function toggleOverhang(btn) {
 
 // ---------------------------------------------------------------- params
 
+/** 'resin' or 'tree', as the two buttons over the drawing have it. */
+function supportStyle() { return $('style-tree').checked ? 'tree' : 'resin'; }
+
 function overrides() {
   return {
     tip_diameter: +$('tip').value,
+    support_style: supportStyle(),
+    trunk_diameter: +$('trunk').value,
     shaft_lower_diameter: +$('shaft').value,
     support_spacing: +$('spacing').value,
     overhang_angle_deg: +$('overhang').value,
@@ -882,7 +936,10 @@ function settingsFor(m) {
 
 function syncSliders(p) {
   if (!p) return;
+  if (p.support_style) $('style-' + p.support_style).checked = true;
+  paintStyle();
   for (const [id, key] of [['tip', 'tip_diameter'], ['shaft', 'shaft_lower_diameter'],
+                           ['trunk', 'trunk_diameter'],
                            ['spacing', 'support_spacing'], ['overhang', 'overhang_angle_deg'],
                            ['lift', 'lift_height'], ['base', 'foot_diameter'],
                            ['baseh', 'foot_height'], ['cone', 'join_cone_diameter'],
@@ -930,16 +987,22 @@ function syncRotation(m) {
 // the app reads; the box only ever writes into it.
 //
 const DECIMALS = {
-  tip: 2, shaft: 1, spacing: 2, overhang: 0, lean: 0, parenting: 2, lift: 1,
+  tip: 2, shaft: 1, trunk: 2, spacing: 2, overhang: 0, lean: 0, parenting: 2, lift: 1,
   base: 1, baseh: 1, cone: 1, coneh: 1,
   bracethick: 2, bracespan: 1, braceangle: 0, braceheadroom: 1,
   bracespacing: 1, bracestart: 1,
   rotx: 0, roty: 0, rotz: 0,
+  cutslide: 1, cuttilt: 0, cutturn: 0, cutwave: 1, cutdia: 1, cutdepth: 1, cutcount: 0, cutgap: 2,
+  poseraise: 0, poseswing: 0, posetwist: 0, posestretch: 1, posesoft: 1,
 };
-const VALUE_IDS = ['tip', 'shaft', 'spacing', 'overhang', 'lean', 'parenting', 'lift',
+const VALUE_IDS = ['tip', 'shaft', 'trunk', 'spacing', 'overhang', 'lean', 'parenting', 'lift',
                    'base', 'baseh', 'cone', 'coneh', 'bracethick', 'bracespan',
                    'braceangle', 'braceheadroom', 'bracespacing', 'bracestart'];
 const ROTATION_IDS = ['rotx', 'roty', 'rotz'];
+// The cut and pose dials. They belong to a tool, not to the supports, so they
+// are in no preset, mark nothing out of date and are read by shaping.js alone.
+const SHAPING_IDS = ['cutslide', 'cuttilt', 'cutturn', 'cutwave', 'cutdia', 'cutdepth', 'cutcount',
+                     'cutgap', 'poseraise', 'poseswing', 'posetwist', 'posestretch', 'posesoft'];
 
 /** Where along its track a slider has `v`, 0 to 1. */
 function fraction(s, v) {
@@ -1025,7 +1088,7 @@ function bindValueBox(id) {
   showValue(id);
 }
 
-VALUE_IDS.concat(ROTATION_IDS).forEach(bindValueBox);
+VALUE_IDS.concat(ROTATION_IDS, SHAPING_IDS).forEach(bindValueBox);
 
 // -------------------------------------------------------------- gizmo mode
 //
@@ -1052,7 +1115,7 @@ VALUE_IDS.concat(ROTATION_IDS).forEach(bindValueBox);
 // index.html; that is where the exemption is recorded. Do not revert it.
 const GIZMO_COLOR = { x: 0xff0000, y: 0x00d43f, z: 0x3b7bff };
 
-let gizmoMode = null;      // null | 'rotate' | 'move'
+let gizmoMode = null;      // null | 'rotate' | 'move' | 'cut' | 'pose'
 let gizmoGroup = null;     // THREE.Group of the three rings, child of the active model's group
 let gizmoRings = null;     // { x, y, z } visible ring meshes, keyed as ringDrag.axis is
 let gizmoPicks = null;     // { x, y, z } invisible fat proxies — what the pointer actually hits
@@ -1167,8 +1230,8 @@ function refreshGizmo() {
   paintHint();
 }
 
-/** The two top-left mode buttons — mutually exclusive, Bambu-style: turning
- *  one on turns the other off. Neither is a `show[]` visibility flag like the
+/** The tool buttons along the top — mutually exclusive, Bambu-style: turning
+ *  one on turns the others off. Neither is a `show[]` visibility flag like the
  *  other viewport chips (see the generic `[data-toggle]` handler below) since
  *  each has real setup/teardown to do, the same reason `overhang` keeps its
  *  own handler instead of using that generic one. */
@@ -1176,8 +1239,12 @@ function setGizmoMode(next) {
   if (ringDrag) { controls.enabled = true; ringDrag = null; }
   if (moveDrag) { controls.enabled = true; moveDrag = null; }
   gizmoMode = gizmoMode === next ? null : next;
-  document.querySelector('[data-toggle="rotatemode"]').classList.toggle('on', gizmoMode === 'rotate');
-  document.querySelector('[data-toggle="movemode"]').classList.toggle('on', gizmoMode === 'move');
+  for (const k of ['rotate', 'move', 'cut', 'pose']) {
+    const b = document.querySelector(`[data-toggle="${k}mode"]`);
+    b.classList.toggle('on', gizmoMode === k);
+    b.setAttribute('aria-pressed', String(gizmoMode === k));
+  }
+  shaping.use(gizmoMode === 'cut' || gizmoMode === 'pose' ? gizmoMode : null);
   refreshGizmo();
 }
 
@@ -1258,6 +1325,107 @@ function paintModelFacts() {
   }
 }
 
+/** Lift a model off the mat without throwing it away. Says where in the list it
+ *  was. */
+function takeOff(m) {
+  landAll();
+  if (m.sid === state.activeSid) disposeGizmo();
+  world.remove(m.group);
+  state.models.delete(m.sid);
+  const at = state.order.indexOf(m.sid);
+  state.order.splice(at, 1);
+  return at;
+}
+
+/** Free what the graphics card is holding for a model that is not coming back. */
+function dispose(m) {
+  clearOverhangOverlay(m);
+  for (const mesh of [m.modelMesh, m.supportMesh, ...m.markers]) mesh?.geometry.dispose();
+}
+
+/** Put a model the server made out of another one on the mat. It starts on the
+ *  other one's dials: it is the same print on the same printer. */
+async function adopt(piece, like) {
+  const m = new ModelEntry(piece.id, piece.name, piece.summary);
+  m.preset = like.preset;
+  m.params = like.params;
+  m.settings = { ...settingsFor(like), lift_height: piece.lift };
+  m.lift = piece.lift;
+  await loadSTL(m, `/api/mesh/${m.sid}/model`, 'model');
+  return m;
+}
+
+/** Stand a model clear of everything else, at the right-hand end. */
+async function setBeside(piece, like) {
+  const m = await adopt(piece, like);
+  state.layoutRight = Math.max(state.layoutRight, plateBounds().max.x);
+  state.models.set(m.sid, m);
+  state.order.push(m.sid);
+  layoutNewModel(m);
+  fitPlate(m);
+  applyVisibility();
+  renderModelChips();
+  paintGenerate();
+  return m;
+}
+
+/** Swap a model for the pieces it was cut into. The first stays where it was
+ *  and the rest are set down beside it. The model itself is put away whole, so
+ *  undoing the cut is putting it back. */
+async function breakUp(m, r) {
+  captureSettings();
+  const pieces = [];
+  for (const p of r.pieces) pieces.push(await adopt(p, m));
+  state.layoutRight = Math.max(state.layoutRight, plateBounds().max.x);
+  const at = takeOff(m), home = m.group.position;
+  state.cuts.set(m.sid, { model: m, pieces: pieces.map((p) => p.sid) });
+  pieces.forEach((p, i) => {
+    p.cutFrom = m.sid;
+    state.models.set(p.sid, p);
+    state.order.splice(at + i, 0, p.sid);
+    const inPlace = new THREE.Vector3(...r.pieces[i].offset).add(home);
+    if (i === 0) p.group.position.set(inPlace.x, inPlace.y, 0);
+    else {
+      const box = p.modelMesh.geometry.boundingBox ?? (p.modelMesh.geometry.computeBoundingBox(), p.modelMesh.geometry.boundingBox);
+      p.group.position.set(state.layoutRight + LAYOUT_GAP - box.min.x, home.y, 0);
+      state.layoutRight = p.group.position.x + box.max.x;
+    }
+    fitPlate(p);
+    slideInto(p, inPlace);
+  });
+  state.activeSid = null;
+  await selectModel(pieces[0].sid);
+}
+
+/** Undo a cut: the model goes back where its pieces are. */
+async function rejoin(sid) {
+  const { model, pieces } = state.cuts.get(sid);
+  // A piece that was itself cut up has to be whole again first.
+  const later = pieces.find((p) => state.cuts.has(p));
+  if (later) return rejoin(later);
+  const here = pieces.map((p) => state.models.get(p)).filter(Boolean);
+  if (here.some((p) => p.history.length || p.poses)
+      && !confirm(`Put ${model.name} back together? What you changed on its pieces since goes with them.`)) return;
+  busy(true);
+  try {
+    await postJSON(`/api/workspace/${state.workspaceId}/uncut/${sid}`);
+    state.cuts.delete(sid);
+    const at = Math.min(...here.map(takeOff));
+    here.forEach(dispose);
+    world.add(model.group);
+    state.models.set(sid, model);
+    state.order.splice(at, 0, sid);
+    state.layoutRight = plateBounds().max.x;
+    state.activeSid = null;
+    await selectModel(sid);
+    log(`put ${model.name} back together`);
+  } catch (err) {
+    log(`error: ${err.message}`, 'e');
+  } finally {
+    busy(false);
+  }
+}
+
 /** Take a model off the plate.
  *
  *  Only this tab's copy goes. The server keeps a bounded number of sessions and
@@ -1270,13 +1438,9 @@ async function removeModel(sid) {
   // that cannot be had back by dropping it again.
   if (m.history.length && !confirm(`Remove ${m.name}? The contact points you edited by hand go with it.`)) return;
 
-  if (sid === state.activeSid) disposeGizmo();
-  clearOverhangOverlay(m);
-  for (const mesh of [m.modelMesh, m.supportMesh, ...m.markers]) mesh?.geometry.dispose();
-  world.remove(m.group);
-  state.models.delete(sid);
-  const at = state.order.indexOf(sid);
-  state.order.splice(at, 1);
+  await shaping.settle();
+  const at = takeOff(m);
+  dispose(m);
   // Room freed at the right-hand end is room for the next one.
   state.layoutRight = state.order.length ? plateBounds().max.x : 0;
   sceneChanged();
@@ -1289,7 +1453,8 @@ async function removeModel(sid) {
     if (next) await switchModel(next);
     else {
       if (gizmoMode) setGizmoMode(gizmoMode);
-      $('resetpoints').disabled = $('undo').disabled = $('download').disabled = $('asloaded').disabled = true;
+      $('download').disabled = $('asloaded').disabled = true;
+      paintUndo();
       $('drop').classList.remove('hide');
     }
   }
@@ -1313,10 +1478,14 @@ function filenameText(m) {
  *  since the last time it was active, so switching back to it shows exactly
  *  what was left there. */
 async function switchModel(sid) {
-  if (sid === state.activeSid || state.busy) return;
-  const m = state.models.get(sid);
-  if (!m) return;
+  if (sid === state.activeSid || state.busy || !state.models.has(sid)) return;
   await stopRun();
+  await shaping.settle();
+  await selectModel(sid);
+}
+
+async function selectModel(sid) {
+  const m = state.models.get(sid);
 
   // The sidebar is the outgoing model's live settings and is about to start
   // describing a different model, so file it first or every dial moved since
@@ -1351,7 +1520,7 @@ async function switchModel(sid) {
   // hide it, if the new active model has no mesh yet).
   refreshGizmo();
   rebuildMarkers(m);
-  $('resetpoints').disabled = $('undo').disabled = !m.history.length;
+  paintUndo();
   renderStats();
   $('download').disabled = !m.supportMesh;
   paintGenerate();
@@ -1368,6 +1537,7 @@ async function switchModel(sid) {
 
 async function upload(file) {
   await stopRun();
+  await shaping.settle();
   // Same reason as switchModel: the model on the sliders is about to stop being
   // the model the sliders describe.
   captureSettings();
@@ -1466,10 +1636,8 @@ function clearBuild(m) {
   // stats line from a build that belongs to the pose just left behind — see
   // switchModel, which falls back to this whenever there is nothing fresher.
   m.lastBuild = null;
-  if (m.sid === state.activeSid) {
-    $('resetpoints').disabled = $('undo').disabled = true;
-    $('download').disabled = true;
-  }
+  if (m.sid === state.activeSid) $('download').disabled = true;
+  paintUndo();
   // Not just this model's line: the plate's totals no longer include it either.
   renderStats();
   rebuildMarkers(m);
@@ -1505,6 +1673,7 @@ async function runRotate(m) {
 async function rerotate() {
   const m = active();
   if (!m || state.busy) return;
+  await shaping.settle();
   busy(true);
   try {
     clearBuild(m);
@@ -1534,7 +1703,7 @@ function absorbPoints(m, r) {
   m.history = [];
   m.size = r.size || null;
   m.overhangArea = r.overhang_area ?? null;
-  if (m.sid === state.activeSid) $('resetpoints').disabled = $('undo').disabled = true;
+  paintUndo();
   rebuildMarkers(m);
   const forced = m.points.filter(p => p.forced).length;
   log(stage(`${m.points.length} points (${forced} mandatory) in ${r.elapsed.toFixed(2)}s`), 'g');
@@ -1640,7 +1809,8 @@ const DENSITY = 1.24;
  *  about to spend filament on it actually wants. Per-model detail stays where
  *  it can be attributed; the total stays where it cannot mislead. */
 function statBlock(m, r) {
-  const cells = [`<b>${r.points}</b> supports`, `<b>${r.braces}</b> cross-links`];
+  const cells = [`<b>${r.points}</b> supports`,
+    r.style === 'tree' ? `<b>${r.trunks}</b> trunk${r.trunks === 1 ? '' : 's'}` : `<b>${r.braces}</b> cross-links`];
   if (m.size) cells.push(`<b>${m.size.map(v => v.toFixed(1)).join(' × ')}</b> mm`);
   if (m.overhangArea != null) cells.push(`<b>${(m.overhangArea / 100).toFixed(1)}</b> cm&sup2; overhang`);
   if (m.volume) {
@@ -1745,8 +1915,10 @@ function halt(run) { if (run?.stop) throw new Stopped(); }
  *  already current. A model that has never been built is never current, however
  *  clean its stale flag looks: there is nothing on screen for it yet. */
 function pendingScope(m) {
-  if (m.stale !== null) return m.stale;
-  return m.lastBuild ? null : 'points';
+  // Asked first: a dial that only costs the geometry can be moved on a model
+  // that has no contact points yet, and it still needs them placed.
+  if (!m.lastBuild) return 'points';
+  return m.stale;
 }
 
 /** The button. A press builds; a press while it is building stops the build.
@@ -1759,6 +1931,8 @@ function pendingScope(m) {
 function generate() {
   if (activeRun) return stopRun();
   if (!state.order.length || state.busy) return Promise.resolve();
+  // A joint still in hand is a model the server has not been told about.
+  if (shaping.open) return shaping.settle().then(generate);
 
   //: The batch, decided once, up front. Deciding it here rather than as it goes
   //: is what makes "model 2 of 3" a true statement, and it means a dial moved
@@ -1895,8 +2069,15 @@ const PART_KEY = 'rsupport.part';
 let part = 'contacts';
 let partPeek = null;    // the tab under the pointer, picked out while it is there
 
+/** Trees have no shafts to tie together, and a shaft has no trunk. The page
+ *  shows the parts and the names that go with the style in force. */
+function paintStyle() {
+  document.body.dataset.style = supportStyle();
+  if (!partsFor(supportStyle()).includes(part)) selectPart('shafts');
+}
+
 function paintAnatomy() {
-  const v = {};
+  const v = { style: supportStyle() };
   for (const id of VALUE_IDS) v[id] = +$(id).value;
   v.braces = $('braces').checked;
   v.tipstyle = $('tipstyle').value;
@@ -1904,7 +2085,7 @@ function paintAnatomy() {
 }
 
 function selectPart(next, focus = false) {
-  if (!PARTS.includes(next)) next = 'contacts';
+  if (!partsFor(supportStyle()).includes(next)) next = 'contacts';
   part = next;
   partPeek = null;
   for (const p of PARTS) {
@@ -1926,14 +2107,28 @@ for (const p of PARTS) {
 }
 $('parts').addEventListener('pointerleave', () => { partPeek = null; paintAnatomy(); });
 $('parts').addEventListener('keydown', (e) => {
-  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-  const at = e.key === 'Home' ? 0 : e.key === 'End' ? PARTS.length - 1
-    : step ? (PARTS.indexOf(part) + step + PARTS.length) % PARTS.length : null;
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], parts = partsFor(supportStyle());
+  const at = e.key === 'Home' ? 0 : e.key === 'End' ? parts.length - 1
+    : step ? (parts.indexOf(part) + step + parts.length) % parts.length : null;
   if (at === null) return;
   e.preventDefault();
-  selectPart(PARTS[at], true);
+  selectPart(parts[at], true);
 });
 new ResizeObserver(paintAnatomy).observe($('drawing'));
+
+/** A tool's panel ends above the strip along the bottom, whatever the window. */
+function fitPanels() {
+  const floor = $('botbar').getBoundingClientRect().top || $('stage').getBoundingClientRect().bottom;
+  for (const id of ['cutPanel', 'posePanel']) {
+    const panel = $(id);
+    if (panel.hidden) continue;
+    // Docked along the bottom on a phone, where the stylesheet sizes it.
+    if (getComputedStyle(panel).position === 'absolute') { panel.style.maxHeight = ''; continue; }
+    panel.style.maxHeight = `${Math.max(floor - panel.getBoundingClientRect().top - 8, 150)}px`;
+  }
+}
+const panelRoom = new ResizeObserver(fitPanels);
+for (const id of ['stage', 'topbar', 'botbar', 'modelsSection', 'cutPanel', 'posePanel']) panelRoom.observe($(id));
 $('drawing').addEventListener('click', (e) => {
   const hit = e.target.closest('[data-part]');
   if (hit) selectPart(hit.dataset.part);
@@ -2010,6 +2205,14 @@ panelEl.addEventListener('focusout', (e) => {
 $('scroll').addEventListener('scroll', hideHelp);
 addEventListener('resize', hideHelp);
 
+// -------------------------------------------------------------- cut and pose
+
+const shaping = createShaping({
+  state, active, api, postJSON, log, busy, wake, sceneChanged, cssColor, settingsFor,
+  loadSTL, clearBuild, markStale, applyVisibility, renderModelChips, paintUndo,
+  mirrorRange, showValue, breakUp, setBeside,
+});
+
 // ------------------------------------------------------------- interaction
 
 //
@@ -2026,15 +2229,63 @@ addEventListener('resize', hideHelp);
 function pushHistory(m) {
   m.history.push(m.points.slice());
   if (m.history.length > UNDO_DEPTH) m.history.shift();
-  if (m.sid === state.activeSid) $('resetpoints').disabled = $('undo').disabled = false;
+  paintUndo();
+}
+
+/** What undo would take back on the selected model, latest first: posing it
+ *  clears its contacts, so hand edits still there came after, and a piece did
+ *  not exist to be edited until its model was cut. */
+function lastChange() {
+  const m = active();
+  if (!m) return null;
+  if (m.history.length) return 'the last contact point you added or deleted';
+  if (m.poses || shaping.moved) return 'the last joint you posed';
+  if (state.cuts.has(m.cutFrom)) return 'the cut';
+  return null;
+}
+
+function paintUndo() {
+  const what = lastChange();
+  $('undo').disabled = !what;
+  $('undo').title = what ? `Undo ${what} (Ctrl+Z)` : 'Nothing to undo';
+  $('resetpoints').disabled = !active()?.history.length;
+}
+
+/** Put the selected model back the way it was before its last joint moved. */
+async function unpose(m) {
+  await shaping.settle();
+  busy(true);
+  try {
+    const r = await postJSON(`/api/unpose/${m.sid}`);
+    clearBuild(m);
+    m.poses = r.undo;
+    m.summary = r.summary;
+    await loadSTL(m, `/api/mesh/${m.sid}/model`, 'model');
+    m.group.position.x -= r.shift[0];
+    m.group.position.y -= r.shift[1];
+    markStale('points');
+    renderModelChips();
+    log('undone — the joint is back where it was');
+  } catch (err) {
+    log(`error: ${err.message}`, 'e');
+  } finally {
+    paintUndo();
+    busy(false);
+  }
 }
 
 function undo() {
   const m = active();
-  if (!m || state.busy || !m.history.length) return;
+  if (!m || state.busy) return;
+  if (!m.history.length) {
+    if (shaping.moved) shaping.straighten();
+    else if (m.poses) unpose(m);
+    else if (state.cuts.has(m.cutFrom)) shaping.settle().then(() => rejoin(m.cutFrom));
+    return;
+  }
   m.points = m.history.pop();
   m.dropped = new Set();
-  if (!m.history.length) $('resetpoints').disabled = $('undo').disabled = true;
+  paintUndo();
   rebuildMarkers(m);
   log(`undone — ${m.points.length} points`);
   markStale('geometry');
@@ -2229,11 +2480,21 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     const hit = raycaster.intersectObject(m.modelMesh, false)[0];
     if (hit) { startMoveDrag(m, e); e.preventDefault(); return; }
   }
+  if (shaping.down(raycaster)) {
+    controls.enabled = false;
+    try { renderer.domElement.setPointerCapture(e.pointerId); } catch { /* already gone */ }
+    e.preventDefault();
+  }
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (ringDrag) { updateRingDrag(e); return; }
   if (moveDrag) { updateMoveDrag(e); return; }
+  if (e.buttons && downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) {
+    setNdcFromEvent(e);
+    raycaster.setFromCamera(ndc, camera);
+    if (shaping.drag(raycaster, camera)) return;
+  }
   // Idle hover: which ring, if any, would a click grab right now — the only
   // feedback besides the cursor that a ring is about to be draggable.
   if (gizmoMode === 'rotate' && gizmoPicks) {
@@ -2251,12 +2512,14 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     setNdcFromEvent(e);
     raycaster.setFromCamera(ndc, camera);
     canvas.style.cursor = raycaster.intersectObjects(m.markers, false).length ? 'pointer' : '';
-  } else canvas.style.cursor = gizmoMode === 'move' ? 'move' : '';
+  } else canvas.style.cursor = { move: 'move', cut: 'crosshair', pose: 'crosshair' }[gizmoMode] ?? '';
 });
 
 renderer.domElement.addEventListener('pointerup', (e) => {
   if (ringDrag) { endRingDrag(); downAt = null; return; }
   if (moveDrag) { endMoveDrag(); downAt = null; return; }
+  if (shaping.up()) { controls.enabled = true; downAt = null; return; }
+  controls.enabled = true;
   // Ignore the pointerup that ends an orbit drag.
   if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 4) return;
   if (state.busy) return;
@@ -2265,6 +2528,17 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 
   setNdcFromEvent(e);
   raycaster.setFromCamera(ndc, camera);
+
+  if (gizmoMode === 'cut' || gizmoMode === 'pose') {
+    // What is on screen, which while a joint is in hand is its preview.
+    const seen = [...state.models.values()].map((x) => x.posing ?? x.modelMesh).filter(Boolean);
+    const hit = raycaster.intersectObjects(seen, false)[0];
+    const owner = hit && [...state.models.values()].find((x) => (x.posing ?? x.modelMesh) === hit.object);
+    if (!owner) return;
+    const local = hit.object.worldToLocal(hit.point.clone());
+    switchModel(owner.sid).then(() => shaping.pick(owner, local)).then(paintHint);
+    return;
+  }
 
   if (e.shiftKey) {
     if (!m.modelMesh) return;
@@ -2321,6 +2595,8 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 renderer.domElement.addEventListener('pointercancel', () => {
   if (ringDrag) { controls.enabled = true; $('rot' + ringDrag.axis).step = $('rot' + ringDrag.axis).dataset.step; ringDrag = null; }
   if (moveDrag) { controls.enabled = true; moveDrag = null; }
+  shaping.up();
+  controls.enabled = true;
   downAt = null;
 });
 
@@ -2341,6 +2617,7 @@ $('stats').addEventListener('click', (e) => { if (e.target.id === 'showdropped')
  *  of everything it could ever do. The full list is behind Help. */
 function paintHint() {
   $('hinttext').textContent = gizmoMode === 'rotate' ? 'Drag a ring to turn the selected model, or type the degrees above'
+    : shaping.hint() ? shaping.hint()
     : gizmoMode === 'move' ? 'Drag the selected model across the mat. Its height is the Lift setting'
     : show.points ? 'Click a contact point to delete it. Shift-click the model to add one'
     : 'Shift-click the model to add a support' + (state.order.length > 1 ? '. Click another model to select it' : '');
@@ -2356,6 +2633,8 @@ document.querySelectorAll('[data-toggle]').forEach(btn => {
   // keep their own handler instead of the bare show[] flip below.
   if (k === 'rotatemode') { btn.onclick = () => setGizmoMode('rotate'); return; }
   if (k === 'movemode') { btn.onclick = () => setGizmoMode('move'); return; }
+  if (k === 'cutmode') { btn.onclick = () => setGizmoMode('cut'); return; }
+  if (k === 'posemode') { btn.onclick = () => setGizmoMode('pose'); return; }
   btn.onclick = () => setLayer(k, !show[k]);
 });
 
@@ -2372,7 +2651,7 @@ document.querySelectorAll('[data-toggle]').forEach(btn => {
 //
 const DIAL_SCOPE = {};
 for (const id of ['spacing', 'overhang', 'lift']) DIAL_SCOPE[id] = 'points';
-for (const id of ['tip', 'shaft', 'tipstyle', 'plateonly', 'lean', 'parenting',
+for (const id of ['style-resin', 'style-tree', 'trunk', 'tip', 'shaft', 'tipstyle', 'plateonly', 'lean', 'parenting',
                   'braces', 'bracethick', 'bracespan', 'braceangle',
                   'braceheadroom', 'bracespacing', 'bracestart',
                   'base', 'baseh', 'cone', 'coneh']) DIAL_SCOPE[id] = 'geometry';
@@ -2388,7 +2667,7 @@ const PART_KEYS = {
   links:    { braces: 'brace_enabled', bracethick: 'brace_diameter', bracespan: 'brace_max_span',
               braceangle: 'brace_angle_deg', bracespacing: 'brace_interval',
               bracestart: 'brace_start_height', braceheadroom: 'brace_headroom' },
-  shafts:   { shaft: 'shaft_lower_diameter', plateonly: 'plate_only' },
+  shafts:   { shaft: 'shaft_lower_diameter', trunk: 'trunk_diameter', plateonly: 'plate_only' },
   cone:     { cone: 'join_cone_diameter', coneh: 'join_cone_height' },
   base:     { base: 'foot_diameter', baseh: 'foot_height' },
   lift:     { lift: 'lift_height' },
@@ -2435,7 +2714,7 @@ function markDrift() {
   const was = baseline();
   if (!was) return;
   const now = overrides();
-  let any = false;
+  let any = was.support_style !== undefined && now.support_style !== was.support_style;
   for (const [name, dials] of Object.entries(PART_KEYS)) {
     let off = false;
     for (const [id, k] of Object.entries(dials)) {
@@ -2491,6 +2770,7 @@ $('panel').addEventListener('change', (e) => {
   // The dials belong to the selected model, so a move is filed on it here and
   // nowhere else. Still not a listener that runs a stage — it copies a value
   // and stops, exactly as markStale does.
+  paintStyle();
   captureSettings();
   markDrift();
   paintAnatomy();
@@ -2518,11 +2798,14 @@ function paintDownload() {
 for (const id of ['fmt3mf', 'dlsep']) $(id).addEventListener('change', paintDownload);
 paintDownload();
 // A menu that stays open over the panel after you have finished with it.
-addEventListener('pointerdown', (e) => { if (!e.target.closest('#dlmore')) $('dlmore').open = false; });
+for (const id of ['dlmore', 'samples']) {
+  addEventListener('pointerdown', (e) => { if (!e.target.closest('#' + id)) $(id).open = false; });
+}
 
 $('download').onclick = async () => {
   const m = active();
   if (!m) return;
+  await shaping.settle();
   const fmt = $('fmt3mf').checked ? '3mf' : 'stl';
   const separate = $('dlsep').checked;
   // Serverless there is nothing to navigate to: the file is assembled in the
@@ -2589,19 +2872,24 @@ $('addmodel').onclick = pickFiles;
 
 // A first visit has nothing on the canvas and no way to get anything there
 // without going and finding an STL, which is a poor advertisement for a tool
-// whose whole output is visual. The sample ships with the page — it is a static
-// asset, so it works the same served from Python or from a bundle on Pages.
-const SAMPLE = 'synthetic_mini.stl';
-$('sample').addEventListener('click', async (e) => {
-  e.stopPropagation();          // not also the picker behind it
+// whose whole output is visual. The samples ship with the page — they are static
+// assets, so they work the same served from Python or from a bundle on Pages.
+// Every button that names one loads it, on the drop card and in the list alike.
+async function loadSample(name) {
+  if (state.busy) return;
   try {
-    const res = await fetch(new URL(`./samples/${SAMPLE}`, import.meta.url));
+    const res = await fetch(new URL(`./samples/${name}`, import.meta.url));
     if (!res.ok) throw new Error(`${res.status}`);
-    await upload(new File([await res.blob()], SAMPLE, { type: 'model/stl' }));
+    await upload(new File([await res.blob()], name));
   } catch (err) {
     log(`could not load the sample: ${err.message}`, 'e');
   }
-});
+}
+document.querySelectorAll('[data-sample]').forEach((b) => b.addEventListener('click', (e) => {
+  e.stopPropagation();          // not also the picker behind it
+  $('samples').open = false;
+  loadSample(b.dataset.sample);
+}));
 
 // ---------------------------------------------------------------- the page
 
@@ -2646,6 +2934,8 @@ const KEYS = {
   g: () => { if (!$('generate').disabled) generate(); },
   r: () => setGizmoMode('rotate'),
   m: () => setGizmoMode('move'),
+  c: () => setGizmoMode('cut'),
+  p: () => setGizmoMode('pose'),
   f: () => document.querySelector('[data-view="fit"]').click(),
   '?': () => $('helpbox').showModal(),
   escape: () => { if (gizmoMode) setGizmoMode(gizmoMode); },

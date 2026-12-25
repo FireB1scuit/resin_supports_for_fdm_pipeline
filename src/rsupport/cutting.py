@@ -560,6 +560,8 @@ def cut(
     # --- connectors
     placed: list[tuple[sections.Group, list, bool, float, float]] = []
     total = 0
+    plain_joints = 0
+    thing = how.connector
     if how.connector != "none":
         solid = []
         for k in range(int(shell.max()) + 1):
@@ -570,17 +572,18 @@ def cut(
             at, into_upper, d, depth, shrunk = _fit_connectors(g, uv, height, solid, how, params)
             placed.append((g, at, into_upper, d, depth))
             total += len(at)
-            thing = {"pin": "pin", "dowel": "dowel", "magnet": "magnet"}[how.connector]
             if not at:
-                warnings.append(
-                    f"no room for a {thing} in that joint, so the faces are plain"
-                    if how.connector != "magnet"
-                    else "no room for that magnet in the joint, so the faces are plain. Try a smaller one"
-                )
+                plain_joints += 1
             elif len(at) < how.count:
                 warnings.append(f"only {len(at)} of {how.count} {thing}s fit in the joint")
             if at and shrunk:
                 warnings.append(f"the {thing}s were made smaller to fit: ø {d:.1f} mm, {depth:.1f} mm deep")
+        if plain_joints:
+            warnings.append(
+                f"no room for a {thing} in that joint, so the faces are plain. Try a smaller one"
+                if len(groups) == 1
+                else f"{plain_joints} of the {len(groups)} joints had no room for a {thing}, so they are plain"
+            )
     else:
         placed = [(g, [], True, 0.0, 0.0) for g in groups]
 

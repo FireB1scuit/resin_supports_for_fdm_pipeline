@@ -137,6 +137,79 @@ def mesh_rings(
     return trimesh.Trimesh(vertices=verts, faces=faces.copy(), process=False)
 
 
+#: Corners a trimmed foot has for each one its shaft has. The bite the model
+#: takes out of a disc is a curve, and twelve sides cannot follow one.
+_FOOT_SPLIT = 4
+
+
+def foot_corners(sections: int) -> tuple[np.ndarray, np.ndarray]:
+    """``(points, angles)`` of a unit shaft polygon with extra corners along its sides.
+
+    The points lie on the shaft's own flat sides, so a foot whose top ring is
+    made of them meets the shaft exactly.
+    """
+    a = _circle(sections)
+    t = np.arange(_FOOT_SPLIT)[None, :, None] / _FOOT_SPLIT
+    pts = (a[:, None] * (1.0 - t) + np.roll(a, -1, axis=0)[:, None] * t).reshape(-1, 2)
+    return pts, np.arctan2(pts[:, 1], pts[:, 0])
+
+
+def mesh_trimmed(
+    rings: np.ndarray, sections: int, foot_top: float, limits: np.ndarray
+) -> trimesh.Trimesh:
+    """:func:`mesh_rings`, for a shaft whose foot has had a piece cut out of it.
+
+    Every ring up to ``foot_top`` is as wide as it asks to be or as wide as
+    ``limits`` lets it be, whichever is less, corner by corner. ``limits`` is
+    ``(rings in the foot, corners)``: how far out each corner may go.
+
+    Still self-supporting. A foot only narrows on the way up, and it goes on
+    doing so along every corner whatever its limit; the wall of the cut is as
+    upright as the shaft is.
+    """
+    rings = _dedupe_rings(np.asarray(rings, dtype=np.float64).reshape(-1, 4))
+    n_foot = int((rings[:, 2] <= foot_top + 1e-9).sum())
+    if n_foot < 2 or n_foot == len(rings):
+        raise ValueError("a trimmed foot needs a shaft standing on it")
+    foot, shaft = rings[:n_foot], rings[n_foot:]
+    unit, angles = foot_corners(sections)
+    out = np.column_stack([np.cos(angles), np.sin(angles)])
+    fine = len(unit)
+    r_top = foot[-1, 3]
+
+    verts = []
+    for i, (x, y, z, r) in enumerate(foot):
+        if i == n_foot - 1:
+            ring = unit * r_top
+        else:
+            ring = out * np.maximum(np.minimum(r, limits[i]), r_top)[:, None]
+        verts.append(np.column_stack([ring + (x, y), np.full(fine, z)]))
+    for x, y, z, r in shaft:
+        verts.append(np.column_stack([_circle(sections) * r + (x, y), np.full(sections, z)]))
+    verts.append(foot[:1, :3])
+    verts.append(shaft[-1:, :3])
+    n_shaft = n_foot * fine
+    bottom = n_shaft + len(shaft) * sections
+
+    faces = [_loft_faces(n_foot, fine, False, False)]
+    # From the foot's many corners to the shaft's few, on one flat side at a time.
+    k = np.arange(fine)
+    side, along = np.divmod(k, _FOOT_SPLIT)
+    lo = n_shaft - fine
+    ends = np.where(along < _FOOT_SPLIT // 2, side, (side + 1) % sections)
+    faces.append(np.column_stack([lo + k, lo + (k + 1) % fine, n_shaft + ends]))
+    s = np.arange(sections)
+    faces.append(np.column_stack(
+        [lo + s * _FOOT_SPLIT + _FOOT_SPLIT // 2, n_shaft + (s + 1) % sections, n_shaft + s]
+    ))
+    if len(shaft) > 1:
+        faces.append(_loft_faces(len(shaft), sections, False, False) + n_shaft)
+    faces.append(np.column_stack([np.full(fine, bottom), (k + 1) % fine, k]))
+    last = bottom - sections
+    faces.append(np.column_stack([np.full(sections, bottom + 1), last + s, last + (s + 1) % sections]))
+    return trimesh.Trimesh(np.vstack(verts), np.vstack(faces), process=False)
+
+
 # A scaffold is thousands of these lofts in a handful of shapes — every arm and
 # every link is two rings of the same polygon — so the parts that depend only on
 # the shape are worked out once. Both come back shared: copy before handing one
@@ -297,8 +370,7 @@ def foot_profile(
     cone_r = max(float(cone_diameter) * 0.5, r_top)
     if have_disc:
         # Only constrained by what it is actually standing on. Without a disc
-        # the cone answers to nobody but its own slider (and whatever room the
-        # caller already shrunk it to) — r_bottom is the disc's target width,
+        # the cone answers to nobody but its own slider — r_bottom is the disc's target width,
         # not a ceiling on a part that is not there.
         cone_r = min(cone_r, r_bottom)
     have_cone = cone_height > _EPS and cone_r > r_top + _EPS

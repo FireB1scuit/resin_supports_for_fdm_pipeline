@@ -187,6 +187,43 @@
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
     border: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap;
   }
+  /* The cut and pose tools. Their dials are laid out like the panel's, because
+     they are the same kind of thing to put a hand on. */
+  .shaping { width: 272px; padding: 11px 13px 0; max-height: calc(100vh - 150px); overflow-y: auto; }
+  .shaping h2 { margin: 0; font-size: 14px; font-weight: 650; }
+  .shaping .say { margin: 2px 0 8px; color: var(--ink-2); font-size: 12.5px; }
+  .shaping .row { grid-template-columns: 62px minmax(0, 1fr) 66px; min-height: 30px; }
+  .shaping .row.wide { grid-template-columns: minmax(0, 1fr) auto; }
+  .shaping .row label { cursor: default; }
+  .shaping .seg { margin-bottom: 6px; }
+  /* Pinned: in a short window the dials scroll and the button they are for does not. */
+  .shaping .btns {
+    display: flex; gap: 7px; margin-top: 2px; padding: 8px 0 13px;
+    position: sticky; bottom: 0; background: var(--sheet);
+  }
+  .shaping .btns button { flex: 1 1 auto; padding-inline: 8px; white-space: nowrap; }
+  .shaping .go { background: var(--ink); border-color: var(--ink); color: var(--sheet); font-weight: 600; }
+
+  /* A choice of two, both always in sight. */
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; border-radius: 7px; background: var(--well); }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label { padding: 4px 8px; border-radius: 5px; text-align: center; color: var(--ink-2); cursor: pointer; }
+  .seg label:hover { color: var(--ink); }
+  .seg input:checked + label { background: var(--sheet); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--rule-2); }
+  .seg input:focus-visible + label { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  #samples > summary { padding: 6px 9px 6px 32px; color: var(--ink-2); cursor: pointer; list-style: none; border-radius: 6px; }
+  #samples > summary::-webkit-details-marker { display: none; }
+  #samples > summary:hover { color: var(--ink); background: var(--well); }
+  .samples { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .samples button { display: block; padding: 7px 10px; text-align: left; }
+  .samples b, .samples small { display: block; }
+  .samples b { font-weight: 550; }
+  .samples small { font-size: 12px; color: var(--ink-2); }
+  #samples .samples { grid-template-columns: 1fr; gap: 0; }
+  #samples .samples button { border-color: transparent; padding: 5px 9px; }
+  #samples .samples button:hover { background: var(--well); border-color: transparent; }
+
   #hint { flex-basis: 100%; pointer-events: none; }
   #hint span {
     display: inline-block; padding: 4px 9px; border-radius: 6px; font-size: 12.5px;
@@ -199,12 +236,15 @@
     padding: 16px; cursor: pointer;
   }
   #drop.hide { display: none; }
-  #drop .inner { width: min(400px, 100%); padding: 26px 28px 24px; }
+  #drop .inner { width: min(430px, 100%); padding: 26px 28px 24px; }
   #drop h2 { margin: 0 0 6px; font-size: 26px; line-height: 1.1; font-weight: 650; font-stretch: 108%; }
   #drop p { margin: 0; color: var(--ink-2); font-size: 14px; }
-  #drop .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 14px; }
+  #drop .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 12px; }
   #drop .btns button { padding: 9px 14px; font-size: 14px; }
   #drop .fine { font-size: 12.5px; }
+  #drop .samples { margin: 7px 0 14px; }
+  #drop .credit { margin-top: 6px; }
+  #drop a { color: inherit; }
   #dropmsg { color: var(--err); margin-top: 10px; }
   #dropmsg:empty { display: none; }
   #drop.over::before {
@@ -236,6 +276,8 @@
 
   #presetrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
   select { background: var(--well); }
+  #stylerow { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin-top: 10px; }
+  body:not([data-style=tree]) .tree-only, body[data-style=tree] .resin-only { display: none !important; }
 
   /* The settings are the drawing. Its tabs run down the page in the order the
      parts do, contact to plate, and the leader joins the picked one to the
@@ -447,6 +489,11 @@
     .mrow small { display: none; }
     #layers { overflow-x: auto; max-width: 100%; }
     #hint { display: none; }
+    /* A tool docks along the bottom and has the canvas to itself, or it would
+       cover the limb it is asking to be shown. */
+    .shaping { position: absolute; left: 0; right: 0; bottom: 0; width: auto; max-height: 48%; }
+    #stage:has(.shaping:not([hidden])) #topbar { bottom: 8px; }
+    #stage:has(.shaping:not([hidden])) :is(#botbar, #modelsSection) { display: none; }
     #drop .inner { padding: 18px 18px 16px; }
     #drop h2 { font-size: 21px; }
     .row { grid-template-columns: 104px minmax(0, 1fr) 72px 22px; min-height: 36px; }
@@ -489,6 +536,15 @@
       <button type="button" id="addmodel" class="plain" title="Load another model next to this one, or drop a file on the page">
         <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>Add a model
       </button>
+      <details id="samples">
+        <summary>Samples</summary>
+        <div class="samples">
+          <button type="button" data-sample="benchy.3mf"><b>3DBenchy</b><small>The little boat</small></button>
+          <button type="button" data-sample="robot.stl"><b>Robot</b><small>Chunky, 65 mm tall</small></button>
+          <button type="button" data-sample="figure.stl"><b>Jointed figure</b><small>Made for Cut and Pose</small></button>
+          <button type="button" data-sample="synthetic_mini.stl"><b>Test miniature</b><small>A bit of everything</small></button>
+        </div>
+      </details>
     </div>
 
     <!-- Tools, not dials: each puts a handle on the selected model in the
@@ -500,7 +556,13 @@
       <button type="button" data-toggle="movemode" title="Slide the selected model across the plate (M)">
         <svg viewBox="0 0 16 16"><path d="M8 1.8v12.4M1.8 8h12.4M6.2 3.6 8 1.8l1.8 1.8M6.2 12.4 8 14.2l1.8-1.8M3.6 6.2 1.8 8l1.8 1.8M12.4 6.2 14.2 8l-1.8 1.8"/></svg>Move
       </button>
-      <button type="button" id="undo" disabled title="Undo the last contact point you added or deleted (Ctrl+Z)">
+      <button type="button" data-toggle="cutmode" title="Cut the selected model in two, with a pin, dowel or magnets to join it (C)">
+        <svg viewBox="0 0 16 16"><circle cx="4" cy="12.2" r="1.9"/><circle cx="12" cy="12.2" r="1.9"/><path d="M5.1 10.6 11.6 2M10.9 10.6 4.4 2"/></svg>Cut
+      </button>
+      <button type="button" data-toggle="posemode" title="Bend, twist or stretch an arm, a leg or a neck (P)">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="3.2" r="1.6"/><path d="M2.4 3.6 6 6.8h4l3.6 3M8 6.8v3.4M8 10.2l-2.6 4M8 10.2l2.6 4"/></svg>Pose
+      </button>
+      <button type="button" id="undo" disabled title="Nothing to undo">
         <svg viewBox="0 0 16 16"><path d="M5.6 3 2.4 6.2l3.2 3.2M2.4 6.2h7a4 4 0 0 1 0 8H6.6"/></svg>Undo
       </button>
     </div>
@@ -515,6 +577,80 @@
       <button id="asloaded" class="plain" type="button" disabled title="Go back to the way the file has it">File&rsquo;s pose</button>
     </div>
     <span class="sp"></span>
+    <!-- The two tools that change the model itself. See shaping.js. -->
+    <section id="cutPanel" class="card shaping" aria-label="Cut" hidden>
+      <h2>Cut</h2>
+      <p class="say" id="cutsay" role="status"></p>
+      <div id="cutwhere" hidden>
+        <div class="seg" role="radiogroup" aria-label="Cut surface"><input type="radio" name="cutshape" id="cutflat" checked><label for="cutflat">Flat</label><input type="radio" name="cutshape" id="cutorganic"><label for="cutorganic">Organic</label></div>
+        <div id="cutwaverow" hidden>
+        <div class="row"><label for="cutwave" title="How far the cut swells either way. A wavy face hides the seam and only goes together one way round">Wave</label>
+          <input type="range" id="cutwave" min="0" max="5" step="0.1">
+          <span class="num"><input type="number" id="cutwave_v" aria-label="Wave value"><i>mm</i></span></div>
+        </div>
+        <div class="row"><label for="cutslide" title="Move the cut along the limb">Slide</label>
+          <input type="range" id="cutslide" min="-10" max="10" step="0.1">
+          <span class="num"><input type="number" id="cutslide_v" aria-label="Slide value"><i>mm</i></span></div>
+        <div class="row"><label for="cuttilt">Tilt</label>
+          <input type="range" id="cuttilt" min="-80" max="80" step="1">
+          <span class="num"><input type="number" id="cuttilt_v" aria-label="Tilt value"><i>&deg;</i></span></div>
+        <div class="row"><label for="cutturn">Turn</label>
+          <input type="range" id="cutturn" min="-80" max="80" step="1">
+          <span class="num"><input type="number" id="cutturn_v" aria-label="Turn value"><i>&deg;</i></span></div>
+        <div class="row wide"><label for="cuthere" title="Untick to cut everything the plane passes through">Only this limb</label><input type="checkbox" id="cuthere" checked></div>
+      </div>
+      <div class="row wide"><label for="cutjoint">Join with</label>
+        <select id="cutjoint">
+          <option value="pin">Pin</option><option value="dowel">Loose dowel</option>
+          <option value="magnet">Magnets</option><option value="none">Nothing</option>
+        </select></div>
+      <div id="cutsizes" hidden>
+        <div class="row"><label for="cutdia">Width &oslash;</label>
+          <input type="range" id="cutdia" min="0.5" max="20" step="0.1">
+          <span class="num"><input type="number" id="cutdia_v" aria-label="Width &oslash; value"><i>mm</i></span></div>
+        <div class="row"><label for="cutdepth" title="How far the pin, dowel or magnet goes in">Depth</label>
+          <input type="range" id="cutdepth" min="0.3" max="30" step="0.1">
+          <span class="num"><input type="number" id="cutdepth_v" aria-label="Depth value"><i>mm</i></span></div>
+        <div class="row"><label for="cutcount">How many</label>
+          <input type="range" id="cutcount" min="1" max="6" step="1" value="1">
+          <span class="num"><input type="number" id="cutcount_v" aria-label="How many value"></span></div>
+        <div class="row"><label for="cutgap" title="Air left round a pin or magnet. Print a fit test to find the gap your printer needs">Gap</label>
+          <input type="range" id="cutgap" min="0" max="0.6" step="0.01">
+          <span class="num"><input type="number" id="cutgap_v" aria-label="Gap value"><i>mm</i></span></div>
+        <div class="row wide"><label for="cutkeyed" title="Gives the pin a flat side">Stop it turning</label><input type="checkbox" id="cutkeyed"></div>
+      </div>
+      <div class="btns">
+        <button type="button" id="cutgo" class="go" disabled>Cut</button>
+        <button type="button" id="cutfit" title="Adds a small block with six holes, each a little looser than the last">Add a fit test</button>
+      </div>
+    </section>
+
+    <section id="posePanel" class="card shaping" aria-label="Pose" hidden>
+      <h2>Pose</h2>
+      <p class="say" id="posesay" role="status"></p>
+      <div id="posebody" hidden>
+        <div class="row"><label for="poseraise">Raise</label>
+          <input type="range" id="poseraise" min="-120" max="120" step="1">
+          <span class="num"><input type="number" id="poseraise_v" aria-label="Raise value"><i>&deg;</i></span></div>
+        <div class="row"><label for="poseswing">Swing</label>
+          <input type="range" id="poseswing" min="-120" max="120" step="1">
+          <span class="num"><input type="number" id="poseswing_v" aria-label="Swing value"><i>&deg;</i></span></div>
+        <div class="row"><label for="posetwist">Twist</label>
+          <input type="range" id="posetwist" min="-180" max="180" step="1">
+          <span class="num"><input type="number" id="posetwist_v" aria-label="Twist value"><i>&deg;</i></span></div>
+        <div class="row"><label for="posestretch">Stretch</label>
+          <input type="range" id="posestretch" min="-5" max="20" step="0.1">
+          <span class="num"><input type="number" id="posestretch_v" aria-label="Stretch value"><i>mm</i></span></div>
+        <div class="row"><label for="posesoft" title="The length of limb the bend is spread over. More is rounder, less is a sharper elbow">Softness</label>
+          <input type="range" id="posesoft" min="1" max="20" step="0.1">
+          <span class="num"><input type="number" id="posesoft_v" aria-label="Softness value"><i>mm</i></span></div>
+        <div class="btns">
+          <button type="button" id="posedone" class="go">Done</button>
+          <button type="button" id="posereset" title="Put this joint back">Straighten</button>
+          <button type="button" id="poseflip" title="Hold the light side still and move the rest instead">Other side</button>
+        </div>
+      </div>
+    </section>
   </div>
 
   <div id="botbar" class="strip">
@@ -545,9 +681,16 @@
       <p>You get back the same model standing on thin, snap-off supports, sized for a filament printer.</p>
       <div class="btns">
         <button type="button" id="choose">Choose a file</button>
-        <button type="button" id="sample">Try the sample model</button>
+      </div>
+      <p class="fine">Or start with one of these:</p>
+      <div class="samples">
+          <button type="button" data-sample="benchy.3mf"><b>3DBenchy</b><small>The little boat</small></button>
+          <button type="button" data-sample="robot.stl"><b>Robot</b><small>Chunky, 65 mm tall</small></button>
+          <button type="button" data-sample="figure.stl"><b>Jointed figure</b><small>Made for Cut and Pose</small></button>
+          <button type="button" data-sample="synthetic_mini.stl"><b>Test miniature</b><small>A bit of everything</small></button>
       </div>
       <p class="fine">Opens STL, OBJ, PLY, 3MF and OFF. Pose it the way it should print; you can still turn it here.</p>
+      <p class="fine credit"><a href="https://3dbenchy.com" target="_blank" rel="noopener">3DBenchy</a> is by Creative Tools and in the public domain.</p>
       <p id="dropmsg" role="alert"></p>
     </div>
   </div>
@@ -563,14 +706,22 @@
       <button type="button" id="revert" class="plain" disabled title="Put every dial back to the preset">Revert</button>
     </div>
 
+    <div id="stylerow">
+      <span id="stylelabel">Supports</span>
+      <div class="seg" role="radiogroup" aria-labelledby="stylelabel">
+        <input type="radio" name="style" id="style-resin" checked><label for="style-resin" title="Many thin shafts tied to each other, like a resin print">Scaffold</label>
+        <input type="radio" name="style" id="style-tree"><label for="style-tree" title="Branches that join into trunks on the way down. The tips are the same">Trees</label>
+      </div>
+    </div>
+
     <div id="anatomy">
       <svg id="drawing" viewBox="0 0 214 232" aria-hidden="true"></svg>
       <div id="parts" role="tablist" aria-orientation="vertical" aria-label="Part of the support to adjust">
         <button type="button" role="tab" data-part="contacts" id="tab-contacts" aria-controls="part-contacts">Contacts<span class="drift"></span></button>
         <button type="button" role="tab" data-part="tips" id="tab-tips" aria-controls="part-tips">Tips<span class="drift"></span></button>
-        <button type="button" role="tab" data-part="arms" id="tab-arms" aria-controls="part-arms">Arms<span class="drift"></span></button>
-        <button type="button" role="tab" data-part="links" id="tab-links" aria-controls="part-links">Cross-links<span class="drift"></span></button>
-        <button type="button" role="tab" data-part="shafts" id="tab-shafts" aria-controls="part-shafts">Shafts<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="arms" id="tab-arms" aria-controls="part-arms"><span class="resin-only">Arms</span><span class="tree-only">Branches</span><span class="drift"></span></button>
+        <button type="button" role="tab" data-part="links" id="tab-links" aria-controls="part-links" class="resin-only">Cross-links<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="shafts" id="tab-shafts" aria-controls="part-shafts"><span class="resin-only">Shafts</span><span class="tree-only">Trunks</span><span class="drift"></span></button>
         <button type="button" role="tab" data-part="cone" id="tab-cone" aria-controls="part-cone">Join cone<span class="drift"></span></button>
         <button type="button" role="tab" data-part="base" id="tab-base" aria-controls="part-base">Base<span class="drift"></span></button>
         <button type="button" role="tab" data-part="lift" id="tab-lift" aria-controls="part-lift">Lift<span class="drift"></span></button>
@@ -619,9 +770,10 @@
     </section>
 
     <section class="part" role="tabpanel" id="part-arms" aria-labelledby="tab-arms" hidden>
-      <h2>How tips reach a shaft</h2>
-      <div class="row" data-help="How hard the arms gather tips onto a shared shaft. 0 gives every
-           contact a shaft of its own; 1 reaches as far as the lean allows, so far fewer shafts
+      <h2 class="resin-only">How tips reach a shaft</h2>
+      <h2 class="tree-only">How branches come together</h2>
+      <div class="row" data-help="How far tips reach out to share what holds them. 0 gives every
+           contact a shaft or trunk of its own; 1 reaches as far as the lean allows, so far fewer
            stand on the plate.">
         <label for="parenting">Sharing</label>
         <input type="range" id="parenting" min="0" max="1" step=".05">
@@ -688,7 +840,14 @@
 
     <section class="part" role="tabpanel" id="part-shafts" aria-labelledby="tab-shafts" hidden>
       <h2>What carries the weight</h2>
-      <div class="row" data-help="Width of a vertical shaft at its foot. It tapers slightly on the
+      <div class="row tree-only" data-help="The widest a trunk may grow. A trunk thickens with every
+           branch that joins it and stops here; a branch that would push it past this keeps a trunk
+           of its own.">
+        <label for="trunk">Trunk &oslash;</label>
+        <input type="range" id="trunk" min="1" max="8" step=".05">
+        <span class="num"><input type="number" id="trunk_v" aria-label="Trunk diameter value"><i>mm</i></span>
+      </div>
+      <div class="row resin-only" data-help="Width of a vertical shaft at its foot. It tapers slightly on the
            way up and never thickens into a trunk &mdash; the model is carried on many thin shafts
            rather than a few fat ones.">
         <label for="shaft">Shaft &oslash;</label>
@@ -812,6 +971,8 @@
         <dt>Click a contact</dt><dd>delete it, with Contact points showing</dd>
         <dt>Rotate</dt><dd>drag a ring, or type the degrees</dd>
         <dt>Move</dt><dd>drag the selected model across the mat</dd>
+        <dt>Cut</dt><dd>click a limb, set the cut, press Cut. Each part becomes a model of its own</dd>
+        <dt>Pose</dt><dd>click a joint, then drag the light part</dd>
       </dl>
     </div>
     <div>
@@ -829,9 +990,9 @@
       <h3>Keys</h3>
       <dl>
         <dt><kbd>G</kbd></dt><dd>generate supports, or stop</dd>
-        <dt><kbd>R</kbd> <kbd>M</kbd></dt><dd>rotate, move</dd>
+        <dt><kbd>R</kbd> <kbd>M</kbd> <kbd>C</kbd> <kbd>P</kbd></dt><dd>rotate, move, cut, pose</dd>
         <dt><kbd>F</kbd></dt><dd>bring everything into view</dd>
-        <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>undo a contact point edit</dd>
+        <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>undo a contact point, a pose or a cut</dd>
         <dt><kbd>Esc</kbd></dt><dd>put the tool away</dd>
       </dl>
     </div>

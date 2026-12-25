@@ -13,6 +13,9 @@
 
 export const PARTS = ['contacts', 'tips', 'arms', 'links', 'shafts', 'cone', 'base', 'lift'];
 
+/** The ones a style has. Nothing ties one tree to the next. */
+export const partsFor = (style) => (style === 'tree' ? PARTS.filter((p) => p !== 'links') : PARTS);
+
 const GROUND = 16;            // room under the plate, for the base's dimension
 const TIP_LEN = 1.2;          // mm, matching tip_length on the fine presets
 const rad = (deg) => deg * Math.PI / 180;
@@ -45,12 +48,42 @@ function layout(v) {
     return out;
   };
 
+  /** The same contacts on trees: neighbours lean together, and what they make
+   *  leans together with what the next pair made, for as long as there is height
+   *  left to do it in. */
+  const grow = (contacts, ceiling) => {
+    const forks = [];
+    const join = (cs) => {
+      if (cs.length === 1) return [{ x: cs[0], z: ceiling - TIP_LEN, n: 1 }];
+      const half = Math.ceil(cs.length / 2);
+      const left = join(cs.slice(0, half)), right = join(cs.slice(half));
+      const a = left.at(-1), b = right[0];
+      const x = (a.x * a.n + b.x * b.n) / (a.n + b.n);
+      const z = Math.min(a.z - Math.abs(a.x - x) / Math.tan(rad(v.lean)),
+                         b.z - Math.abs(b.x - x) / Math.tan(rad(v.lean)));
+      if (left.length > 1 || right.length > 1 || z < top + 1 || b.x - a.x > v.parenting * 5 * v.spacing + .01) {
+        return [...left, ...right];
+      }
+      const node = { x, z, n: a.n + b.n };
+      forks.push({ from: a, to: node }, { from: b, to: node });
+      return [node];
+    };
+    return join(contacts).map((t) => ({
+      x: t.x, top: t.z, n: t.n, ceiling, forks: forks.filter((f) => f.to.x === t.x || within(f, t, forks)),
+      arms: [{ c: t.x, z: t.z }],
+    }));
+  };
+  const within = (f, t, all) => all.some((g) => g.from === f.to && (g.to.x === t.x || within(g, t, all)));
+
+  const tree = v.style === 'tree', stand = tree ? grow : build;
   const contacts = spread(armFrom + .9, armTo - .9);
-  const shafts = build(contacts, under);
-  const low = v.lift > top + TIP_LEN ? build(spread(1, 4), v.lift) : [];
+  const shafts = stand(contacts, under);
+  const lowest = spread(1, 4);
+  const low = v.lift > top + TIP_LEN ? stand(lowest, v.lift) : [];
+  const lowContacts = low.length ? lowest : [];
 
   const links = [];
-  if (v.braces) {
+  if (v.braces && !tree) {
     const all = [...low, ...shafts].sort((a, b) => a.x - b.x);
     for (let i = 1; i < all.length; i++) {
       const a = all[i - 1], b = all[i], d = b.x - a.x;
@@ -62,7 +95,7 @@ function layout(v) {
       }
     }
   }
-  return { under, armFrom, armTo, foot, coneW, top, contacts, shafts, low, links };
+  return { under, armFrom, armTo, foot, coneW, top, contacts, shafts, low, lowContacts, links, tree };
 }
 
 const armTo = (g) => g.armTo - 2;
@@ -88,16 +121,22 @@ export function drawAnatomy(svg, v, part) {
     `<g data-part="${name}" class="${name === part ? 'on' : ''}">${body}</g>`;
 
   const all = [...g.low, ...g.shafts];
-  const armW = v.shaft * .5, upper = v.shaft * .55;
+  const armW = g.tree ? 1 : v.shaft * .5, upper = v.shaft * .55;
+  // What a branch is as thick as goes by how many tips it carries.
+  const girth = (n) => Math.min(armW * n ** .4 * 1.25, v.trunk);
   const widthAt = (s, z) => v.shaft + (upper - v.shaft) * (z - g.top) / Math.max(s.top - g.top, .1);
 
   const base = v.base > 0 && v.baseh > 0 ? all.map((s) => slab(s.x, 0, v.baseh, v.base, v.base)).join('') : '';
-  const cone = v.cone > 0 && v.coneh > 0 ? all.map((s) => slab(s.x, g.foot, g.top, g.coneW, v.shaft)).join('') : '';
-  const shafts = all.map((s) => slab(s.x, g.top, s.top, v.shaft, widthAt(s, s.top))).join('');
+  const cone = v.cone > 0 && v.coneh > 0 ? all.map((s) => slab(s.x, g.foot, g.top, g.coneW, g.tree ? girth(s.n) : v.shaft)).join('') : '';
+  const shafts = all.map((s) => (g.tree ? slab(s.x, g.top, s.top, girth(s.n) * 1.1, girth(s.n))
+    : slab(s.x, g.top, s.top, v.shaft, widthAt(s, s.top)))).join('');
   const links = g.links.map((l) => line(l.x1, l.z1, l.x2, l.z2, v.bracethick)).join('');
-  const arms = all.flatMap((s) => s.arms.filter((a) => Math.abs(a.c - s.x) > .01)
+  const arms = g.tree ? all.flatMap((s) => s.forks.map((f) =>
+    line(f.from.x, f.from.z, f.to.x, f.to.z, girth(f.from.n)))).join('') : all.flatMap((s) => s.arms.filter((a) => Math.abs(a.c - s.x) > .01)
     .map((a) => line(s.x, a.z, a.c, s.ceiling - TIP_LEN, armW))).join('');
-  const tips = all.flatMap((s) => s.arms.map((a) => {
+  const touching = g.tree ? [[g.lowContacts, v.lift], [g.contacts, g.under]].map(([cs, ceiling]) =>
+    ({ ceiling, arms: cs.map((c) => ({ c })) })) : all;
+  const tips = touching.flatMap((s) => s.arms.map((a) => {
     const z0 = s.ceiling - TIP_LEN, z1 = s.ceiling + .1;
     return v.tipstyle === 'spherical'
       ? slab(a.c, z0, z1 - .3, armW, armW) +
@@ -112,7 +151,7 @@ export function drawAnatomy(svg, v, part) {
     H${X(18.4)} Q${X(19.6)} ${Y(u)} ${X(19.6)} ${Y(u + 1.3)} Q${X(19.6)} ${Y(u + 2.6)} ${X(18.4)} ${Y(u + 2.6)}
     H${X(6.4)} Q${X(5)} ${Y(u + 2.7)} ${X(5)} ${Y(t - .8)} Q${X(4.8)} ${Y(t)} ${X(4)} ${Y(t)}
     H${X(1)} Q${X(0)} ${Y(t)} ${X(0)} ${Y(t - 1)} Z"/>`;
-  const dots = [...g.contacts.map((c) => [c, u]), ...g.low.flatMap((s) => s.arms.map((a) => [a.c, L]))]
+  const dots = [...g.contacts.map((c) => [c, u]), ...g.lowContacts.map((c) => [c, L])]
     .map(([x, z]) => `<circle class="contact" cx="${X(x)}" cy="${Y(z)}" r="2.6"/>`).join('');
   const contacts = `<path class="under" d="M${X(6)} ${Y(u)} H${X(18.4)}"/>` +
     (g.low.length ? `<path class="under" d="M${X(.2)} ${Y(L)} H${X(4.8)}"/>` : '') + dots;
@@ -125,7 +164,7 @@ export function drawAnatomy(svg, v, part) {
   const across = (x0, x1, y, s, ty = y - 4) =>
     `<path d="M${x0} ${y} H${x1} M${x0} ${y - 3} v6 M${x1} ${y - 3} v6"/>` + label((x0 + x1) / 2, ty, s);
   const mm = (n, d) => `${n.toFixed(d)} mm`;
-  const spare = last.arms.at(-1);
+  const spare = { c: g.contacts.at(-1) };
 
   const dims = {
     contacts: () => {
@@ -134,6 +173,12 @@ export function drawAnatomy(svg, v, part) {
     },
     tips: () => [label(X(spare.c) - 6, Y(u) - 7, `ø ${v.tip.toFixed(2)}`, 'end'), [X(spare.c), Y(u - .5)]],
     arms: () => {
+      if (g.tree) {
+        const f = g.shafts.flatMap((s) => s.forks).findLast((q) => q.from.x > q.to.x);
+        if (!f) return [label(X(armTo(g)), Y(u / 2), 'none'), [X(spare.c), Y(u - TIP_LEN)]];
+        const x = (f.from.x + f.to.x) / 2, z = (f.from.z + f.to.z) / 2;
+        return [label(X(x) + 8, Y(z) + 12, `${v.lean.toFixed(0)}°`, 'start'), [X(x), Y(z)]];
+      }
       // The nearest shaft that has a leaning arm at all: a contact with a shaft
       // of its own goes straight up and has nothing to say about lean.
       const s = g.shafts.findLast((q) => q.arms.some((a) => a.c > q.x + .01));
@@ -148,7 +193,8 @@ export function drawAnatomy(svg, v, part) {
       return [label(X((l.x1 + l.x2) / 2) - 4, Y((l.z1 + l.z2) / 2) - 8, `${v.braceangle.toFixed(0)}°`, 'end'),
               [X(l.x2) - 4, Y(l.z2) + 3]];
     },
-    shafts: () => [label(X(mid.x) - px(v.shaft) / 2 - 5, Y((g.top + mid.top) / 2), `ø ${v.shaft.toFixed(1)}`, 'end'),
+    shafts: () => [label(X(mid.x) - px(g.tree ? girth(mid.n) : v.shaft) / 2 - 5, Y((g.top + mid.top) / 2),
+                         g.tree ? `up to ø ${v.trunk.toFixed(1)}` : `ø ${v.shaft.toFixed(1)}`, 'end'),
                    [X(last.x), Y(g.top + (last.top - g.top) * .45)]],
     cone: () => [label(X(mid.x) - px(g.coneW) / 2 - 5, Y(g.top) - 1, `ø ${v.cone.toFixed(1)}`, 'end'),
                  [X(last.x) + px(g.coneW) / 4, Y((g.foot + g.top) / 2)]],
@@ -163,7 +209,8 @@ export function drawAnatomy(svg, v, part) {
     },
   };
   const [dim, [ax, ay]] = dims[part]();
-  const ty = (PARTS.indexOf(part) + .5) * H / PARTS.length;
+  const parts = partsFor(v.style);
+  const ty = (parts.indexOf(part) + .5) * H / parts.length;
 
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.innerHTML =
