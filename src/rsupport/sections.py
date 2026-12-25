@@ -452,4 +452,45 @@ def limb_at(mesh: trimesh.Trimesh, point, tries: int = 48) -> Section | None:
         break
     if best is None:
         return None
-    return section_at(mesh, probe, best[1], here=True)
+    found = section_at(mesh, probe, best[1], here=True)
+    return None if found is None else _square_up(mesh, found)
+
+
+def _square_up(mesh: trimesh.Trimesh, section: Section, passes: int = 8) -> Section:
+    """Turn a section to face along its limb.
+
+    The shortest ring through a point leans wherever the limb swells there: at
+    a shoulder it cheats towards the thinner arm. The centres of the slices
+    either side do not. They run down the middle of the limb however the slices
+    are tilted, so the line through them is the way it goes.
+    """
+    best = section
+    for _ in range(passes):
+        ahead: list[np.ndarray] = []
+        for share in (0.6, 0.25):
+            for way in (1.0, -1.0):
+                step = best.normal * (way * best.reach * share)
+                beyond = section_at(mesh, best.centre + step, best.normal, here=True)
+                # A slice much bigger than this one is not the limb but what it
+                # grows out of, and its middle says nothing about the limb.
+                if beyond is not None and 0.4 < beyond.area / section.area < 1.8:
+                    ahead.append(way * (beyond.centre - best.centre))
+            if ahead:
+                break
+        if not ahead:
+            break
+        along = np.sum(ahead, axis=0)
+        if np.linalg.norm(along) < 1e-9:
+            break
+        # Half way there each time. Where a limb flares, tilted slices are off
+        # to one side of it, and going all the way swings past and back.
+        along = along / np.linalg.norm(along) + best.normal
+        along /= np.linalg.norm(along)
+        turned = section_at(mesh, best.centre, along, here=True)
+        if turned is None or turned.area > section.area * 1.3:
+            break
+        settled = float(along @ best.normal) > math.cos(math.radians(1.0))
+        best = turned
+        if settled:
+            break
+    return best
