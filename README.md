@@ -2,7 +2,9 @@
 
 Drop in any STL. Get it back fitted with **resin-style supports that an FDM
 printer can actually make** — a scaffold of thin vertical shafts, cross-linked
-into a lattice, ending in tiny snap-off contact tips — ready to slice.
+into a lattice, ending in tiny snap-off contact tips — ready to slice. Or trees
+with the same tips, if you would rather. It can also **cut** a model into parts
+that pin back together, and **pose** its arms, legs and head first.
 
 **[Try it in your browser →](https://fireb1scuit.github.io/resin_supports_for_fdm_pipeline/)**
 Nothing to install, and your model never leaves your machine — see
@@ -42,7 +44,7 @@ to the surface. So the geometry stays resin-like and the numbers change:
 | Tip cone | narrows *upward*, so every layer is smaller than the one below and the support needs no support of its own |
 | Arms | several tips fan off one shaft, so there are far fewer feet to snap off than there are contact points |
 | Cross-links | diagonal struts tying the shafts into a lattice, so the structure braces itself instead of balancing a stick on each foot |
-| Base | a 5 × 2 mm disc under every shaft. Lifted, the model needs a shaft every few mm, so the discs overlap into a raft |
+| Base | a 5 × 2 mm disc under every shaft. Lifted, the model needs a shaft every few mm, so the discs overlap into a raft. Beside the model, only the part that would touch it is cut away |
 | Support layer height | 2× the model's — supports carry no detail, so print them coarse |
 
 Every one of those is derived from your nozzle diameter, not hardcoded — except
@@ -165,6 +167,55 @@ Merging to the default branch publishes it automatically via
 4. **Look at it, adjust, press generate, download.** Nothing after that first run
    rebuilds by itself: moving a dial marks the scaffold on screen as out of date
    and **Generate supports**, at the foot of the panel, builds the new one.
+
+No model to hand? The page has four: **3DBenchy**, a **robot** with its arms full,
+a jointed **figure** that is easy to pose and cut, and the plain test **mini**.
+
+## Scaffold or trees
+
+**Supports**, at the top of the panel, picks between the two. Both end in the same
+tips and keep the same distance from the model.
+
+| | Scaffold *(default)* | Trees |
+|---|---|---|
+| What stands on the plate | many thin shafts, cross-linked | a few trunks that branch on the way up |
+| Holds more contacts | | yes: 467 of 502 against 432 on the robot, 403 of 428 against 345 on Benchy |
+| Plastic | less on most models | the same to a quarter more |
+| Taking it off | many thin things to snip | fewer, fatter things to snip |
+
+With trees, **Shafts** becomes **Trunks**, whose dial is the widest a trunk may
+grow, and there are no cross-links to set.
+
+## Cutting a model into parts
+
+Press **Cut** (or C) and click the limb you want off. The cut starts square across
+whatever you clicked; slide, tilt or turn it from there, then press **Cut**. The
+two parts take the model's place, side by side, each with its own supports.
+**Undo** puts it back together.
+
+- **Flat** or **Organic**. An organic cut is a gentle wave, so the parts only go
+  back together one way and the seam is harder to see.
+- **Join with** a **pin** (part of one side), a **dowel** (printed on its own, with a
+  hole in both sides), **magnets** (a pocket in each side), or nothing. It is sized
+  to the limb to begin with. If it does not fit it is made smaller, and the log says so.
+- **Stop it turning** makes pins and dowels six-sided.
+- **Only this limb** cuts just what you clicked, not the other leg the same plane
+  passes through.
+- **Add a fit test** puts a small block on the mat with one pin and six holes, each
+  a little looser than the last and marked with one to six dots. Print it once, find
+  the hole that fits, and set **Gap** to that. Do it before you glue in a magnet.
+
+## Posing a limb
+
+Press **Pose** (or P) and click a joint: a shoulder, a knee, the neck. The part
+that will move turns light. Drag it, or use the sliders to **raise**, **swing**,
+**twist** and **stretch** it. **Softness** is how much of the limb the bend is spread
+over, **Other side** moves the rest of the model instead, and **Straighten** puts it
+back. **Done**, or clicking another joint, keeps it.
+
+The mesh stays one solid throughout. A limb that is joined at both ends, like a
+hand resting on a hip, has nothing to swing; cut it loose first. Posing drops the
+supports the model had, since they were built for the old pose.
 
 ## Reading the viewport
 
@@ -329,6 +380,14 @@ python -m rsupport.cli info mini.stl
 # supports on a single model
 python -m rsupport.cli supports mini.stl -o ready.3mf --nozzle 0.2
 
+# trees instead of the scaffold
+python -m rsupport.cli supports mini.stl -o ready.3mf --style tree
+
+# cut an arm off, with magnets; bend one; print a block to find your gap
+python -m rsupport.cli cut mini.stl --at 12 0 40 -o arm.stl --join magnet
+python -m rsupport.cli pose mini.stl --at 12 0 40 --raise 30 -o waving.stl
+python -m rsupport.cli fit-test -o fit.stl
+
 # a whole folder
 for f in supported/*.stl; do
   python -m rsupport.cli supports "$f" -o "out/$(basename "${f%.stl}").3mf"
@@ -343,6 +402,8 @@ Useful flags for `supports`:
 | `--mode {auto,combined,separate,3mf}` | override what the extension implies |
 | `--preset NAME` | see the table below |
 | `--nozzle MM` | re-derives every dimension from scratch |
+| `--style {resin,tree}` | the scaffold, or trees |
+| `--trunk MM` | trees only: widest a trunk may grow |
 | `--tip`, `--shaft`, `--spacing`, `--overhang` | override one value |
 | `--lift MM` | how far the model floats above the plate; `--lift 0` sets it down flat |
 | `--base-width MM`, `--base-height MM` | the adhesion disc under each shaft |
@@ -359,7 +420,9 @@ Useful flags for `supports`:
 | `--allow-model-landings` | let a blocked shaft stop on the model instead of being refused |
 | `--auto-orient` | re-pose first (off by default) |
 
-`python -m rsupport.cli serve` starts the same web app.
+`cut` and `pose` take a point on the limb in the file's own coordinates, and
+`--help` lists the rest of what they do. `python -m rsupport.cli serve` starts the
+same web app.
 
 ## Presets
 
@@ -402,8 +465,10 @@ Useful flags for `supports`:
   log, and unticking **supports from plate only** currently buys only a
   last-resort landing where the shaft stops, not a real branch off the model.
 - A shaft that has to route around something comes down beside it rather than
-  under its contact, so its base disc can end up smaller than **base ø** asks
-  for — it is shrunk to whatever fits without fusing into the wall it passed.
+  under its contact, so its base can be missing a bite. The part that would touch
+  the model is cut away, a set gap short of it, and the rest is full width.
+- A model with holes in its mesh can still be cut, but the parts keep the holes and
+  the joint may be left out. The log says when that happens.
 - Auto-orientation rarely picks a tilted pose for a model with a flat base.
 - Detail detection cannot tell a sculpted face from a machined edge, so the
   "keep supports off the detail" scoring suits organic models, not brackets.
@@ -878,6 +943,8 @@ a cap there is a 90° overhang in the middle of solid plastic.
 | Part | Profile `(z, r)` | Why it is safe |
 |---|---|---|
 | Base | `(z0, r_foot) → (z0+h−f, r_foot) → (z0+h, r_shaft)` | a straight-walled disc (`r' = 0`), then a flare in to the shaft (`r' < 0`). The disc is what grips the plate; a bare cone is at full width for one layer only |
+| Base, trimmed | each corner's `r` capped at its own room to the model | a cap that does not change with height keeps `r' ≤ 0` along every corner, so the wall of the bite is upright |
+| Branch | `r` grows only downward; its lean has the whole budget | the thinner of two that meet ends on the trunk's axis, inside it, so no underside shows |
 | Shaft | `(bottom, r_lower) → (top, r_upper)` | slight upward taper, `r' < 0` |
 | Conical tip | `(base_r) → (contact, r_tip) → (contact+pen, r_tip)` | narrows upward, then sunk `tip_penetration` into the model |
 | Spherical tip | `(z_eq + R·sin φ, R·cos φ)` for `φ = 30°, 55°, 75°, 85°` | only the **upper** hemisphere is emitted; the lower half is replaced by the taper running up to the equator |
@@ -926,3 +993,7 @@ The full design is in [docs/PLAN.md](docs/PLAN.md).
 python -m pytest                              # 142 tests
 python scripts/make_sample.py samples/synthetic_mini.stl
 ```
+
+The robot and the figure were made for this project (`scripts/make_figure.py` builds
+the figure). The boat is [3DBenchy](https://3dbenchy.com) by Creative Tools, now in
+the [public domain](https://3dbenchy.com/license).

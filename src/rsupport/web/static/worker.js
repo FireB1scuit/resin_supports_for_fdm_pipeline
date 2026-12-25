@@ -80,10 +80,11 @@ self.addEventListener('message', async (ev) => {
   if (type !== 'route') return;
   try {
     await booted;
-    // A Python dict rather than a JSON string: Pyodide converts plain objects
-    // on the way in, and the payloads here are small.
     const res = route.callKwargs(method, path, {
-      body: body === null ? undefined : pyodide.toPy(body),
+      // The JSON text itself, parsed on the Python side as the served build does.
+      // Converted here instead, a `null` arrives as Pyodide's own `jsnull`, which
+      // is not None, so every "left out" setting reads as a bad value.
+      body: body ?? undefined,
       // Converted, not just passed. A bare Uint8Array reaches Python as a proxy,
       // and `bytes(proxy)` there walks it one element at a time across the
       // language boundary — five seconds for a 36 MB STL, most of its upload.

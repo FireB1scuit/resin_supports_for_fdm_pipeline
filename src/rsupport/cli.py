@@ -6,7 +6,10 @@ of models, and debuggable without a UI in the way.
 
     rsupport info      mini.stl
     rsupport orient    mini.stl -o oriented.stl
-    rsupport supports  mini.stl -o ready.3mf --nozzle 0.2
+    rsupport supports  mini.stl -o ready.3mf --nozzle 0.2 --style tree
+    rsupport cut       mini.stl --at 12 0 40 -o arm.stl --join magnet
+    rsupport pose      mini.stl --at 12 0 40 --raise 30 -o waving.stl
+    rsupport fit-test  -o fit.stl
 """
 
 from __future__ import annotations
@@ -15,6 +18,8 @@ import argparse
 import sys
 import time
 from pathlib import Path
+
+import numpy as np
 
 from . import export as export_mod
 from . import mesh_io, presets
@@ -26,6 +31,15 @@ def _add_param_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--preset", default=presets.DEFAULT_PRESET, choices=sorted(presets.PRESETS))
     g.add_argument("--nozzle", type=float, help="nozzle diameter in mm; rederives every dimension")
     g.add_argument("--layer-height", type=float, dest="layer_height")
+    g.add_argument(
+        "--style",
+        dest="support_style",
+        choices=["resin", "tree"],
+        help="a scaffold of thin shafts (resin, the default), or branches that join into trunks",
+    )
+    g.add_argument(
+        "--trunk", type=float, dest="trunk_diameter", help="trees only: widest a trunk may grow (mm)"
+    )
     g.add_argument("--tip", type=float, dest="tip_diameter", help="contact tip diameter (mm)")
     g.add_argument("--shaft", type=float, dest="shaft_lower_diameter", help="shaft diameter (mm)")
     g.add_argument("--spacing", type=float, dest="support_spacing", help="support spacing (mm)")
@@ -144,6 +158,8 @@ def _params_from_args(args) -> SupportParams:
         k: getattr(args, k, None)
         for k in (
             "layer_height",
+            "support_style",
+            "trunk_diameter",
             "tip_diameter",
             "shaft_lower_diameter",
             "support_spacing",
@@ -254,6 +270,80 @@ def cmd_supports(args) -> int:
     return 0
 
 
+def _limb(args, mesh):
+    """The cross-section at ``--at``, square to the limb there or to ``--normal``."""
+    from . import sections
+
+    at = np.asarray(args.at, dtype=float)
+    if getattr(args, "normal", None):
+        found = sections.section_at(mesh, at, args.normal)
+    else:
+        # A typed point is never exactly on the skin, and that is where a limb is picked.
+        c = mesh.triangles_center
+        found = sections.limb_at(mesh, c[np.linalg.norm(c - at, axis=1).argmin()])
+    if found is None:
+        raise ValueError(f"nothing to take hold of at {args.at}")
+    print("section at ({:.2f}, {:.2f}, {:.2f})".format(*found.centre)
+          + " facing ({:.2f}, {:.2f}, {:.2f})".format(*found.normal) + f", {found.area:.1f} mm2")
+    return found
+
+
+def _cut_params(args, params: SupportParams):
+    from . import cutting
+
+    gap = args.gap if args.gap is not None else cutting.joint_defaults(params, 1.0)["clearance"]
+    return cutting.CutParams(
+        shape="organic" if getattr(args, "organic", False) else "flat",
+        connector=args.join, count=getattr(args, "count", 1), clearance=gap,
+        diameter=args.diameter, depth=args.depth, keyed=args.keyed,
+    )
+
+
+def cmd_cut(args) -> int:
+    from . import cutting
+
+    params = _params_from_args(args)
+    mesh = mesh_io.load(args.input)
+    where = _limb(args, mesh)
+    done = cutting.cut(mesh, where.centre, where.normal, _cut_params(args, params), params)
+    for w in done.warnings:
+        print(f"  ! {w}")
+    out = Path(args.output)
+    parts = [*zip(("part A", "part B"), done.pieces)]
+    if done.dowels is not None:
+        parts.append(("dowels", done.dowels))
+    for name, piece in parts:
+        path = out.with_name(f"{out.stem} {name}{out.suffix}")
+        mesh_io.save(piece, path)
+        print(f"wrote {path}")
+    return 0
+
+
+def cmd_fit_test(args) -> int:
+    from . import cutting
+
+    params = _params_from_args(args)
+    block, gaps = cutting.fit_test(_cut_params(args, params), params)
+    mesh_io.save(block, args.output)
+    print("one dot to six: gaps of " + ", ".join(f"{g:.2f}" for g in gaps) + " mm")
+    print(f"wrote {args.output}")
+    return 0
+
+
+def cmd_pose(args) -> int:
+    from . import posing
+
+    mesh = mesh_io.load(args.input)
+    rig = posing.rig_limb(mesh, _limb(args, mesh), soft=args.soft, flip=args.other_side)
+    posed, warnings = posing.deform(
+        rig, lift=args.raise_, swing=args.swing, twist=args.twist, stretch=args.stretch)
+    for w in warnings:
+        print(f"  ! {w}")
+    mesh_io.save(posed, args.output)
+    print(f"wrote {args.output}")
+    return 0
+
+
 def cmd_serve(args) -> int:
     from .web import serve
 
@@ -291,6 +381,45 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--pick", type=int, default=0, help="with --auto-orient, use the Nth candidate")
     _add_param_args(ps)
     ps.set_defaults(func=cmd_supports)
+
+    def sizes(p):
+        p.add_argument("--preset", default=presets.DEFAULT_PRESET, choices=sorted(presets.PRESETS))
+        p.add_argument("--nozzle", type=float, help="nozzle diameter in mm; sizes the joint")
+        p.add_argument("--diameter", type=float, help="pin, dowel or magnet diameter (mm)")
+        p.add_argument("--depth", type=float, help="how far the joint goes into each part (mm)")
+        p.add_argument("--gap", type=float, help="clearance round it (mm); print a fit test to find yours")
+        p.add_argument("--keyed", action="store_true", help="six-sided pins, which cannot turn")
+
+    at = dict(type=float, nargs=3, required=True, metavar=("X", "Y", "Z"))
+    pc = sub.add_parser("cut", help="cut a model in two across a limb, with a joint to put it back")
+    pc.add_argument("input")
+    pc.add_argument("-o", "--output", required=True, help="each part adds its own name to this one")
+    pc.add_argument("--at", help="a point on the limb, in the file's own coordinates", **at)
+    pc.add_argument("--normal", type=float, nargs=3, metavar=("X", "Y", "Z"),
+                    help="which way the cut faces; left out, it is square across the limb")
+    pc.add_argument("--organic", action="store_true", help="a wavy cut, which only goes back one way")
+    pc.add_argument("--join", default="pin", choices=["none", "pin", "dowel", "magnet"])
+    pc.add_argument("--count", type=int, default=1, help="how many joints")
+    sizes(pc)
+    pc.set_defaults(func=cmd_cut)
+
+    pf = sub.add_parser("fit-test", help="a small block that finds the gap your printer needs")
+    pf.add_argument("-o", "--output", required=True)
+    pf.add_argument("--join", default="pin", choices=["pin", "dowel", "magnet"])
+    sizes(pf)
+    pf.set_defaults(func=cmd_fit_test)
+
+    pp = sub.add_parser("pose", help="bend, twist or stretch a limb")
+    pp.add_argument("input")
+    pp.add_argument("-o", "--output", required=True)
+    pp.add_argument("--at", help="a point on the joint, in the file's own coordinates", **at)
+    pp.add_argument("--raise", type=float, default=0.0, dest="raise_", metavar="DEG")
+    pp.add_argument("--swing", type=float, default=0.0, metavar="DEG")
+    pp.add_argument("--twist", type=float, default=0.0, metavar="DEG")
+    pp.add_argument("--stretch", type=float, default=0.0, metavar="MM")
+    pp.add_argument("--soft", type=float, help="length the bend is spread over (mm)")
+    pp.add_argument("--other-side", action="store_true", help="move the bigger side instead")
+    pp.set_defaults(func=cmd_pose)
 
     pw = sub.add_parser("serve", help="run the browser app")
     pw.add_argument("--host", default="127.0.0.1")

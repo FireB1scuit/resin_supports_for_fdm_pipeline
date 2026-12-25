@@ -89,6 +89,33 @@ class ActiveRequest(BaseModel):
     sid: str
 
 
+class SectionRequest(ParamPatch):
+    #: Somewhere on a limb, to go straight across it...
+    point: list[float] | None = None
+    #: ...or exactly where.
+    centre: list[float] | None = None
+    normal: list[float] | None = None
+    how: dict[str, Any] = {}
+
+
+class FitTestRequest(ParamPatch):
+    sid: str | None = None
+    how: dict[str, Any] = {}
+
+
+class RigRequest(ParamPatch):
+    point: list[float] | None = None
+    soft: float | None = None
+    flip: bool = False
+
+
+class PoseRequest(BaseModel):
+    lift: float = 0.0
+    swing: float = 0.0
+    twist: float = 0.0
+    stretch: float = 0.0
+
+
 # --------------------------------------------------------------------- app
 
 app = FastAPI(title="resin supports for FDM", docs_url="/api/docs")
@@ -162,6 +189,51 @@ def api_workspace_active(wid: str, req: ActiveRequest) -> dict:
 @app.get("/api/workspace/{wid}")
 def api_workspace_get(wid: str) -> dict:
     return core.workspace_payload(_get_workspace(wid), _store)
+
+
+@app.post("/api/section/{sid}")
+def api_section(sid: str, req: SectionRequest) -> dict:
+    return _staged(core.find_section, _get(sid), point=req.point, centre=req.centre,
+                   normal=req.normal, how=req.how, **req.patch())
+
+
+@app.post("/api/workspace/{wid}/cut/{sid}")
+def api_cut(wid: str, sid: str, req: SectionRequest) -> dict:
+    return _staged(core.run_cut, _get_workspace(wid), _store, sid, centre=req.centre,
+                   normal=req.normal, how=req.how, **req.patch())
+
+
+@app.post("/api/workspace/{wid}/uncut/{sid}")
+def api_uncut(wid: str, sid: str) -> dict:
+    return _staged(core.undo_cut, _get_workspace(wid), _store, sid)
+
+
+@app.post("/api/workspace/{wid}/fittest")
+def api_fit_test(wid: str, req: FitTestRequest) -> dict:
+    return _staged(core.run_fit_test, _get_workspace(wid), _store, how=req.how, sid=req.sid,
+                   **req.patch())
+
+
+@app.post("/api/rig/{sid}")
+def api_rig(sid: str, req: RigRequest) -> dict:
+    return _staged(core.run_rig, _get(sid), point=req.point, soft=req.soft, flip=req.flip,
+                   **req.patch())
+
+
+@app.get("/api/rig/{sid}")
+def api_rig_mesh(sid: str) -> Response:
+    return Response(_staged(core.rig_bytes, _get(sid)), media_type="application/octet-stream")
+
+
+@app.post("/api/pose/{sid}")
+def api_pose(sid: str, req: PoseRequest) -> dict:
+    return _staged(core.run_pose, _get(sid), lift=req.lift, swing=req.swing, twist=req.twist,
+                   stretch=req.stretch)
+
+
+@app.post("/api/unpose/{sid}")
+def api_unpose(sid: str) -> dict:
+    return _staged(core.undo_pose, _get(sid))
 
 
 @app.get("/api/overhang/{sid}")

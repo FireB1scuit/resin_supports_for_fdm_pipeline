@@ -33,15 +33,15 @@ from typing import Any
 import numpy as np
 import trimesh
 
+from .. import cutting, mesh_io, posing, presets, sections
 from .. import export as export_mod
-from .. import mesh_io, presets
 from ..raycast import DownRay
 from ..types import SupportParams, SupportPoint
 
 #: Sessions are dropped oldest-first past this, so a long-running server does
-#: not accumulate a gigabyte of abandoned uploads. A browser build only ever has
-#: one, but the cap costs nothing there.
-MAX_SESSIONS = 8
+#: not accumulate a gigabyte of abandoned uploads. Every piece of a cut model is
+#: a session, and the model it came from stays one so the cut can be undone.
+MAX_SESSIONS = 24
 
 
 class StageError(Exception):
@@ -80,6 +80,29 @@ class Session:
     #: Kept as a pair so it cannot outlive the pose it describes: everything
     #: that moves the model replaces `oriented`, and :func:`ray_for` checks.
     ray: tuple[trimesh.Trimesh, DownRay] | None = None
+    #: The linear part of the pose: `oriented` is this applied to `original`,
+    #: then moved. Edits are made to the model as it stands and stored in the
+    #: file's own pose, so the rotation dials go on meaning what they say.
+    turn: np.ndarray = field(default_factory=lambda: np.eye(3))
+    #: `original` as it was before each pose, latest last.
+    history: list[trimesh.Trimesh] = field(default_factory=list)
+    #: The joint being posed, if one is.
+    joint: Joint | None = None
+
+
+@dataclass
+class Joint:
+    """One joint, rigged, and the model it was rigged on."""
+
+    rig: posing.Rig
+    section: sections.Section
+    #: The model before this joint moved, as it stood and as stored.
+    standing: trimesh.Trimesh
+    original: trimesh.Trimesh
+    #: What took `original` to `standing`.
+    turn: np.ndarray
+    shift: np.ndarray
+    moved: bool = False
 
 
 def ray_for(session: Session) -> DownRay:
@@ -125,6 +148,10 @@ class SessionStore:
                     self._sessions.pop(stale.id, None)
         return session
 
+    def drop(self, sid: str) -> None:
+        with self._lock:
+            self._sessions.pop(sid, None)
+
 
 @dataclass
 class Workspace:
@@ -145,6 +172,8 @@ class Workspace:
     names: dict[str, str] = field(default_factory=dict)
     active: str | None = None
     touched: float = field(default_factory=time.time)
+    #: Models that were cut up, and the ids of the pieces each became.
+    cuts: dict[str, list[str]] = field(default_factory=dict)
 
 
 class WorkspaceStore:
@@ -331,15 +360,18 @@ def run_orient(session: Session, pick: int = 0, skip: bool = False, **patch: Any
     from .. import orient as orient_mod
 
     session.params = resolve_params(session, **patch)
+    session.joint = None
 
     t0 = time.perf_counter()
     if skip:
+        session.turn = np.eye(3)
         session.orientations = []
         session.applied = 0
         session.grounded = mesh_io.drop_to_bed(session.original)
     else:
         session.orientations = orient_mod.orientations(session.original, session.params, top_k=3)
         session.applied = min(pick, len(session.orientations) - 1)
+        session.turn = np.asarray(session.orientations[session.applied].matrix)[:3, :3]
         session.grounded = orient_mod.apply(
             session.original, session.orientations[session.applied]
         )
@@ -372,19 +404,335 @@ def run_rotate(
     rot = trimesh.transformations.euler_matrix(
         np.radians(rx), np.radians(ry), np.radians(rz), axes="sxyz"
     )
-    rotated = session.original.copy()
-    rotated.apply_transform(rot)
-
     session.orientations = []
     session.applied = 0
-    session.grounded = mesh_io.drop_to_bed(rotated)
-    session.oriented = mesh_io.set_lift(session.grounded, session.params.lift_height)
-
-    # A rotation invalidates everything downstream, same as a reorient.
-    session.points = []
-    session.supports = None
+    session.turn = rot[:3, :3]
+    session.joint = None
+    _stand(session)
     return {
         "elapsed": time.perf_counter() - t0,
+        "summary": mesh_io.summary(session.oriented),
+    }
+
+
+# ------------------------------------------------------------- cut and pose
+#
+# Both work on the model as it stands on screen, because that is where somebody
+# pointed at it. Coordinates in and out of everything below are `oriented`'s.
+
+
+def _stand(session: Session) -> None:
+    """Put `original` back on the plate in its pose, as after any change to it."""
+    turned = session.original.copy()
+    matrix = np.eye(4)
+    matrix[:3, :3] = session.turn
+    turned.apply_transform(matrix)
+    session.grounded = mesh_io.drop_to_bed(turned)
+    session.oriented = mesh_io.set_lift(session.grounded, session.params.lift_height)
+    # It is a different model now, so nothing downstream describes it.
+    session.points = []
+    session.supports = None
+
+
+def _shift(session: Session) -> np.ndarray:
+    """How far `oriented` sits from `original` once that has been turned."""
+    return np.asarray(session.oriented.vertices[0]) - session.turn @ session.original.vertices[0]
+
+
+def _vector(value: Any, name: str) -> np.ndarray:
+    try:
+        v = np.asarray(value, dtype=np.float64).reshape(3)
+    except (TypeError, ValueError) as exc:
+        raise StageError(400, f"{name} has to be three numbers") from exc
+    if not np.isfinite(v).all():
+        raise StageError(400, f"{name} has to be three numbers")
+    return v
+
+
+def _direction(value: Any) -> np.ndarray:
+    n = _vector(value, "normal")
+    if np.linalg.norm(n) < 1e-9:
+        raise StageError(400, "normal cannot be zero")
+    return n / np.linalg.norm(n)
+
+
+#: What each number of a cut may be, so a slip of a slider is a message and not
+#: a traceback, or a block a metre wide.
+_CUT_RANGE = {
+    "wave": (0.0, 20.0), "count": (1, 6), "diameter": (0.5, 40.0),
+    "depth": (0.3, 60.0), "clearance": (0.0, 2.0),
+}
+
+
+def cut_params(how: dict | None, params: SupportParams) -> cutting.CutParams:
+    """A request's cut settings, checked. Anything left out, or None, is worked out."""
+    how = {k: v for k, v in (how or {}).items() if v is not None}
+    if how.get("shape", "flat") not in ("flat", "organic"):
+        raise StageError(400, f"unknown cut shape {how['shape']!r}")
+    if how.get("connector", "pin") not in ("none", "pin", "dowel", "magnet"):
+        raise StageError(400, f"unknown joint {how['connector']!r}")
+    for key, (lo, hi) in _CUT_RANGE.items():
+        if key not in how:
+            continue
+        try:
+            value = float(how[key])
+        except (TypeError, ValueError) as exc:
+            raise StageError(400, f"{key} has to be a number") from exc
+        if not np.isfinite(value):
+            raise StageError(400, f"{key} has to be a number")
+        how[key] = type(lo)(min(max(value, lo), hi))
+    for key in ("keyed", "here"):
+        if key in how:
+            how[key] = bool(how[key])
+    how.setdefault("clearance", cutting.joint_defaults(params, 1.0)["clearance"])
+    return cutting.CutParams().with_(**how)
+
+
+def section_payload(section: sections.Section, how: cutting.CutParams, params: SupportParams) -> dict:
+    return {
+        "centre": section.centre.tolist(),
+        "normal": section.normal.tolist(),
+        "loops": [np.round(loop, 4).ravel().tolist() for loop in section.loops],
+        "area": section.area,
+        "reach": section.reach,
+        # The surface the cut will follow, as rows of a square grid.
+        "sheet": np.round(cutting.preview(section, how, params), 4).reshape(-1).tolist(),
+        "wave": cutting._surface(section, how, params)[1],
+        # What each kind of joint would be sized at if nobody said.
+        "sizes": {
+            kind: cutting.joint_defaults(params, section.room, kind) for kind in ("pin", "magnet")
+        },
+    }
+
+
+def find_section(
+    session: Session, point=None, centre=None, normal=None, how: dict | None = None, **patch: Any
+) -> dict:
+    """What a cut would go through: round the limb at `point`, or where it is told."""
+    params = resolve_params(session, **patch)
+    wanted = cut_params(how, params)
+    if session.oriented is None:
+        raise StageError(409, "orient the model first")
+    if point is not None:
+        found = sections.limb_at(session.oriented, _vector(point, "point"))
+        if found is not None and not wanted.here:
+            found = sections.section_at(session.oriented, found.centre, found.normal, here=False)
+    else:
+        found = sections.section_at(
+            session.oriented, _vector(centre, "centre"), _direction(normal), here=wanted.here
+        )
+    if found is None:
+        raise StageError(422, "nothing to cut there")
+    return section_payload(found, wanted, params)
+
+
+def _piece(parent: Session, mesh: trimesh.Trimesh, params: SupportParams, tag: str) -> Session:
+    """A model made out of another one, standing the way it stood in that one."""
+    stem = Path(parent.upload_name or "model").stem
+    piece = Session(
+        id=uuid.uuid4().hex[:12], original=mesh, params=params, upload_name=f"{stem} {tag}.stl"
+    )
+    _stand(piece)
+    return piece
+
+
+def piece_payload(session: Session) -> dict:
+    return {
+        **model_payload(session, session.upload_name),
+        # Add this to the piece's own coordinates to get the ones it was cut in.
+        "offset": (-_shift(session)).tolist(),
+        "lift": float(session.params.lift_height),
+    }
+
+
+def run_cut(
+    workspace: Workspace, store: SessionStore, sid: str, centre=None, normal=None,
+    how: dict | None = None, **patch: Any,
+) -> dict:
+    """Cut one of the workspace's models, and put its pieces there instead."""
+    if sid not in workspace.model_ids:
+        raise StageError(404, f"{sid!r} is not a model in this workspace")
+    session = store.get(sid)
+    params = resolve_params(session, **patch)
+    t0 = time.perf_counter()
+    try:
+        done = cutting.cut(
+            session.oriented, _vector(centre, "centre"), _direction(normal),
+            cut_params(how, params), params,
+        )
+    except cutting.CutError as exc:
+        raise StageError(422, str(exc)) from exc
+
+    pieces = [_piece(session, m, params, f"part {c}") for m, c in zip(done.pieces, "AB")]
+    if done.dowels is not None:
+        # Printed lying straight on the plate: there is nothing under them to hold up.
+        pieces.append(_piece(session, done.dowels, params.with_(lift_height=0.0), "dowels"))
+    at = workspace.model_ids.index(sid)
+    for piece in pieces:
+        store.put(piece)
+        workspace.names[piece.id] = piece.upload_name
+    workspace.model_ids[at: at + 1] = [p.id for p in pieces]
+    workspace.cuts[sid] = [p.id for p in pieces]
+    workspace.active = pieces[0].id
+    workspace.touched = time.time()
+    return {
+        "elapsed": time.perf_counter() - t0,
+        "pieces": [piece_payload(p) for p in pieces],
+        "connectors": done.n_connectors,
+        "warnings": done.warnings,
+        "workspace": workspace_payload(workspace, store),
+    }
+
+
+def undo_cut(workspace: Workspace, store: SessionStore, sid: str) -> dict:
+    """Put a model that was cut up back together, in place of its pieces."""
+    if sid not in workspace.cuts:
+        raise StageError(404, "that model was not cut here")
+    store.get(sid)  # still there? better to find out before the pieces go
+    pieces = workspace.cuts.pop(sid)
+    places = [workspace.model_ids.index(p) for p in pieces if p in workspace.model_ids]
+    at = min(places, default=len(workspace.model_ids))
+    workspace.model_ids = [m for m in workspace.model_ids if m not in pieces]
+    workspace.model_ids.insert(at, sid)
+    for piece in pieces:
+        store.drop(piece)
+    workspace.active = sid
+    workspace.touched = time.time()
+    return workspace_payload(workspace, store)
+
+
+def run_fit_test(
+    workspace: Workspace, store: SessionStore, how: dict | None = None, sid: str | None = None,
+    **patch: Any,
+) -> dict:
+    """Add the block that finds this printer's own clearance to the workspace."""
+    base = store.get(sid) if sid else Session(id="", original=trimesh.Trimesh(), params=presets.get())
+    params = resolve_params(base, **patch).with_(lift_height=0.0)
+    wanted = cut_params(how, params)
+    if wanted.connector == "none":
+        raise StageError(400, "a plain cut has nothing to fit")
+    block, gaps = cutting.fit_test(wanted, params)
+    piece = _piece(Session(id="", original=block, params=params, upload_name="fit"), block, params, "test")
+    store.put(piece)
+    add_model(workspace, piece, piece.upload_name)
+    return {
+        "pieces": [piece_payload(piece)],
+        "gaps": gaps,
+        "workspace": workspace_payload(workspace, store),
+    }
+
+
+def run_rig(
+    session: Session, point=None, soft: float | None = None, flip: bool = False, **patch: Any
+) -> dict:
+    """Get a joint ready to move: the one at `point`, or the last one again.
+
+    Asking again without a point is what the softness and the "other side"
+    controls do. It starts from the model as it was before that joint moved.
+    """
+    session.params = resolve_params(session, **patch)
+    joint = session.joint
+    if point is not None or joint is None:
+        if point is None:
+            raise StageError(409, "pick a joint first")
+        if session.oriented is None:
+            raise StageError(409, "orient the model first")
+        section = sections.limb_at(session.oriented, _vector(point, "point"))
+        if section is None:
+            raise StageError(422, "no limb there")
+        standing, original = session.oriented, session.original
+        turn, shift, moved = session.turn, _shift(session), False
+    else:
+        section, standing, original = joint.section, joint.standing, joint.original
+        turn, shift, moved = joint.turn, joint.shift, joint.moved
+    try:
+        rig = posing.rig_limb(standing, section, soft=soft, flip=flip)
+    except posing.PoseError as exc:
+        raise StageError(422, str(exc)) from exc
+    session.joint = Joint(rig, section, standing, original, turn, shift, moved)
+    return {
+        "centre": rig.centre.tolist(),
+        "axes": rig.axes.tolist(),
+        "loops": [np.round(loop, 4).ravel().tolist() for loop in rig.loops],
+        "reach": rig.reach,
+        "soft": rig.soft,
+        "sharpest": rig.sharpest,
+        "shortest": rig.shortest,
+        "upright": rig.upright,
+        "vertices": int(len(rig.mesh.vertices)),
+        "faces": int(len(rig.mesh.faces)),
+    }
+
+
+def rig_bytes(session: Session) -> bytes:
+    """The rigged mesh and its weights, for the viewer to move by itself.
+
+    Two uint32 counts, then little-endian arrays: vertices (float32, 3 each),
+    weights (float32), faces (uint32, 3 each). ``static/pose.js`` reads it.
+    """
+    if session.joint is None:
+        raise StageError(409, "pick a joint first")
+    rig = session.joint.rig
+    return b"".join((
+        np.array([len(rig.mesh.vertices), len(rig.mesh.faces)], dtype="<u4").tobytes(),
+        np.asarray(rig.mesh.vertices, dtype="<f4").tobytes(),
+        np.asarray(rig.weight, dtype="<f4").tobytes(),
+        np.asarray(rig.mesh.faces, dtype="<u4").tobytes(),
+    ))
+
+
+def run_pose(
+    session: Session, lift: float = 0.0, swing: float = 0.0, twist: float = 0.0,
+    stretch: float = 0.0,
+) -> dict:
+    """Move the rigged joint, and make that the model.
+
+    The four numbers say where the joint is, not how much further to go: all
+    zeros is the model back as it was.
+    """
+    joint = session.joint
+    if joint is None:
+        raise StageError(409, "pick a joint first")
+    values = [float(v) for v in (lift, swing, twist, stretch)]
+    if not np.isfinite(values).all():
+        raise StageError(400, "a pose has to be four numbers")
+    t0 = time.perf_counter()
+    warnings: list[str] = []
+    if any(values):
+        posed, warnings = posing.deform(joint.rig, *values)
+        if not joint.moved:
+            session.history.append(joint.original)
+        joint.moved = True
+        v = (np.asarray(posed.vertices) - joint.shift) @ joint.turn
+        session.original = trimesh.Trimesh(v, posed.faces, process=False)
+        _stand(session)
+    elif joint.moved:
+        session.history.pop()
+        joint.moved = False
+        session.original = joint.original
+        _stand(session)
+    return {
+        "elapsed": time.perf_counter() - t0,
+        "warnings": warnings,
+        # Where the model now is, from where the rig has it: standing it back on
+        # the plate centres it again, and the viewer should not see it jump.
+        "shift": (_shift(session) - joint.shift).tolist(),
+        "undo": len(session.history),
+        "summary": mesh_io.summary(session.oriented),
+    }
+
+
+def undo_pose(session: Session) -> dict:
+    """Put back the model as it was before the last joint was posed."""
+    if not session.history:
+        raise StageError(409, "nothing to undo")
+    before = _shift(session)
+    session.original = session.history.pop()
+    session.joint = None
+    _stand(session)
+    return {
+        "shift": (_shift(session) - before).tolist(),
+        "undo": len(session.history),
         "summary": mesh_io.summary(session.oriented),
     }
 
@@ -491,6 +839,8 @@ def run_supports(session: Session, points: list[dict] | None = None, **patch: An
         "elapsed": time.perf_counter() - t0,
         "points": len(session.points),
         "braces": build.n_braces,
+        "trunks": build.n_trunks,
+        "style": session.params.support_style,
         "dropped": len(build.dropped),
         # *Which* ones, so the viewer can mark them. Stage 3 hands back the very
         # objects it was given, so identity is the mapping — matching on

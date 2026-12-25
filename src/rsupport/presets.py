@@ -87,9 +87,10 @@ def from_nozzle(
         # Sampling finer than a couple of support layers buys nothing: the
         # slicer cannot follow the model that closely anyway.
         collision_pitch=round(max(0.4, layer_height * 6.0), 3),
-        # Nothing in the scaffold gets this fat, but the avoidance field has to
-        # bracket the widest thing it may be asked about.
+        # The avoidance field has to bracket the widest thing it may be asked
+        # about. Nothing in the scaffold gets this fat; a tree's trunk may.
         max_strut_diameter=round(shaft * 2.5, 3),
+        trunk_diameter=round(shaft * 2.5, 3),
         # --- scaffold ---
         # Resin shafts run roughly 0.6 mm at the top to 1.2 mm at the bottom.
         # The ratio carries over; the absolute sizes come from the nozzle.

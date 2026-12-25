@@ -83,15 +83,25 @@ If a push to `main` is ever attempted, stop and open a PR instead.
     point, so stage 2 has to re-run with it.
 - Geometry stages stay separate: `points` → `geometry` (with `orient` optional in front).
   The UI edits the point list between stages, so stage 3 must be cheap to re-run alone.
-- **The resin scaffold is the only support structure** (`resin.py`). It is an SLA support
-  system — contact tip, angled arm, thin vertical shaft, base, cross-links —
-  with FDM dimensions. There is no style selector: `supports.build_supports` builds this
-  and nothing else. Do not add one back; the earlier organic-tree and plain-pillar
-  generators were deliberately deleted rather than left switchable.
-  It is deliberately **not** an FDM organic tree: nothing fuses into a thickening trunk.
-  If a change starts making shafts merge and grow, it is drifting into tree territory and
-  is wrong for this project. `tests/test_resin.py::test_a_shaft_never_thickens_into_a_trunk`
-  is the guard.
+- **There are two support structures, and the resin scaffold is the default**
+  (`resin.py`). It is an SLA support system — contact tip, angled arm, thin vertical
+  shaft, base, cross-links — with FDM dimensions. **Trees** (`tree.py`) were added beside
+  it in December 2026 because the owner asked for them; this rule used to say there was
+  one structure and no selector. `SupportParams.support_style` picks, and
+  `supports.build_supports` is the only place that reads it. Do not add a third.
+  Keep the two apart: the scaffold is deliberately **not** an organic tree and nothing in
+  it fuses into a thickening trunk. If a change makes its shafts merge and grow, it belongs
+  in `tree.py`. `tests/test_resin.py::test_a_shaft_never_thickens_into_a_trunk` is the
+  guard.
+- **A tree keeps both of the scaffold's promises by the same means.** Its branches only
+  ever step where the reachability sweep says (so nothing enters the model and nothing is
+  stranded), and never further than `resin.furthest_step` (so nothing out-leans what
+  prints). Two branches meet by the thinner one *ending on the trunk's axis*, where the
+  trunk is wide enough to hide its end; that is what makes a tree closed shells with no
+  underside showing. A trunk's width is capped by `trunk_diameter`, which also raises
+  `max_strut_diameter`, since the field judges anything fatter as if it were that wide.
+  Do not claim trees save plastic: measured on the samples they come to between the same
+  and about a quarter more. What they do is reach more contacts from fewer feet.
   `resin.py` lofts its geometry from the ring/profile primitives in `supports.py`, so
   `supports.build_supports` imports `resin` *inside the function* — a top-level import
   would be circular.
@@ -171,10 +181,15 @@ If a push to `main` is ever attempted, stop and open a PR instead.
     `_absorb_neighbours` hand a stubby shaft the arms of a contact 25 mm above it, and
     what got built was a 26 mm near-vertical spear through the middle of the sculpt —
     invisible to every shaft-only check in the suite.
-  - A **base disc** is several times fatter than its shaft, and a routed shaft comes down
-    hard against the clearance boundary of whatever it stepped around. `resin._foot_radius`
-    shrinks the disc to fit rather than fusing it into a wall. Overlap at z=0 is still
-    fine and deliberate — that is the raft.
+  - A **base** is several times fatter than its shaft, and a routed shaft comes down hard
+    against the clearance boundary of whatever it stepped around. `resin.mesh_standing`
+    cuts away the part of it that would touch, `xy_clearance` short of the model, and
+    leaves the rest at full width. It used to shrink the disc all the way round, which left
+    the shafts closest to the model standing on their bare ends with no base at all; do not
+    go back to that. The limit is worked out per corner and never grows with height, so
+    the wall of the bite is upright and the foot stays printable; the cone is never let out
+    past the disc under it, which would leave a lip hanging. Both styles use it. Overlap
+    between feet at z=0 is still fine and deliberate — that is the raft.
   `tests/test_avoidance.py` pins the sweep; `tests/test_resin.py` pins the guarantees it
   buys, and samples shafts along `xy_at` rather than assuming one XY.
 - **There are two collision backends and the polygon one is the default.** `avoidance.py`
@@ -265,7 +280,9 @@ If a push to `main` is ever attempted, stop and open a PR instead.
   table, deliberately a table rather than a listener per dial: the per-dial version
   had quietly lost the `plate_only` checkbox, which had no listener at all and so
   changed nothing until some other dial was touched.
-  Two things are exempt and both earn it. **Rotation** applies at once, because a
+  Three things are exempt and each earns it. **Cut and Pose** change the *model*, not the
+  supports, and are judged by eye; a cut leaves its pieces waiting for Generate and a pose
+  drops the scaffold, exactly as a rotation does. **Rotation** applies at once, because a
   pose is chosen by eye and a slider that moves nothing until a second control is
   pressed cannot be used; it drops the scaffold as it goes, since that one was
   built for the old pose. **The lift** moves the model mesh locally in Z, which is
@@ -329,6 +346,26 @@ If a push to `main` is ever attempted, stop and open a PR instead.
   and nothing about caching. `$()` in `app.js` now throws by name for the same reason:
   a missing element is never a case to handle here, it is the two files being different
   generations, and the error should say so.
+- **Cut and pose hand on an ordinary closed mesh** (`sections.py` finds the limb,
+  `cutting.py` and `posing.py` do the work on top of `meshops.py`). Things to keep:
+  - **No shapely overlays, no earcut, no boolean library** in those four files. The browser
+    build has none that can be trusted; see the two collision backends above.
+    `tests/test_cutting.py` checks the imports.
+  - Both sides of a cut are closed with the *same* cap, so the halves fit and their volumes
+    add up to the original's exactly. A connector that does not fit is made smaller or left
+    out **and reported**, never forced.
+  - A click finds the shortest outline round the limb, which on a tapering limb leans up to
+    40 degrees; `sections._square_up` corrects it. Judge changes there on the sample
+    figure and robot, not on cylinders, where the bug does not show.
+  - A pose is absolute: the four numbers are where the joint *is*, always applied to the
+    mesh it was picked in, and all zeros is exactly where it started.
+  - `static/pose.js` moves the limb while it is dragged and `posing.deform` moves it for
+    real. They are the same sums twice and `tests/test_posing.py` runs both through node
+    where there is one. Change one and the model jumps when it is let go of.
+- **A request reaches Python as JSON text in both front ends.** The worker used to convert it
+  with `pyodide.toPy`, and Pyodide turns a `null` inside an object into its own `jsnull`,
+  which is not None, so every setting the page left out was refused as a bad value. It
+  failed in the hosted build only. `browser.Router.route` parses the text itself.
 - **There are two front ends and the logic belongs to neither.** `web/core.py` holds every
   stage as a plain function over a `Session` and imports no fastapi. `web/app.py` is HTTP
   translation only; `web/browser.py` is the same routes dispatched in-process for the
@@ -372,15 +409,24 @@ src/rsupport/
   avoidance_polygon.py  shapely reachability sweep — the default, and exact
   avoidance_raster.py   lattice reachability sweep — browser-only, see below
   supports.py  ring/profile primitives + build_supports, the stage-3 entry point
-  resin.py     the scaffold itself — shafts, arms, tips, cross-links
+  resin.py     the scaffold itself — shafts, arms, tips, cross-links, trimmed bases
+  tree.py      the other style: branches that join into trunks on the way down
+  meshops.py   splitting, refining and capping triangle meshes with no boolean library
+  sections.py  the cross-section of whatever limb was clicked
+  cutting.py   parting a model there, with pins, dowels or magnet pockets; the fit test
+  posing.py    bending, twisting and stretching a limb
   export.py    combined STL, separate STLs, two-object 3MF
   cli.py       headless CLI
   web/core.py     every stage, with no transport attached
   web/app.py      FastAPI in front of core — the served build
   web/browser.py  the same routes in-process — the hosted, serverless build
   web/static/     three.js viewer; transport.js picks which front end it talks to;
-                  anatomy.js draws the support the settings hang off
+                  anatomy.js draws the support the settings hang off;
+                  shaping.js is the Cut and Pose tools, pose.js the sums under Pose
+  web/static/samples/   the models the page offers. The bundle carries them, so keep
+                  each under 4 MB. 3DBenchy is CC0; the others were made here
 scripts/build_web.py   assembles the static bundle
+scripts/make_figure.py builds the jointed sample figure
 ```
 
 ## Commands
@@ -390,6 +436,8 @@ python -m pytest
 RSUPPORT_AVOIDANCE=raster python -m pytest   # the browser's collision backend
 python -m rsupport.cli supports samples/mini.stl -o out.stl
 python -m rsupport.cli supports samples/mini.stl -o out.stl --lift 0   # set it down instead
+python -m rsupport.cli supports samples/mini.stl -o out.stl --style tree
+python -m rsupport.cli cut samples/mini.stl --at X Y Z -o part.stl     # also: pose, fit-test
 python -m rsupport.web
 docker compose up -d   # same app, containerised, on :8000
 python scripts/build_web.py dist/          # the static, serverless bundle

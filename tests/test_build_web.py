@@ -11,6 +11,7 @@ found in production.
 from __future__ import annotations
 
 import re
+import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -18,6 +19,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import build_web  # noqa: E402
 from build_web import ASSET_LINKS, build, stamp_asset_links  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -169,7 +171,7 @@ def test_the_whole_bundle_shares_one_stamp(bundle):
     assert len(stamps) == 1, f"the bundle disagrees with itself: {sorted(stamps)}"
 
 
-def test_the_stamp_follows_the_contents(tmp_path):
+def test_the_stamp_follows_the_contents(tmp_path, monkeypatch):
     """A stamp that does not move when a file does is a cache that never
     clears — the failure, with the fix in place looking like it is working."""
     def stamp_of(out: Path) -> str:
@@ -181,14 +183,15 @@ def test_the_stamp_follows_the_contents(tmp_path):
     build(again)
     assert stamp_of(first) == stamp_of(again), "identical sources, different stamps"
 
-    app = STATIC / "app.js"
-    original = app.read_bytes()
-    try:
-        app.write_bytes(original + b"\n// a change somebody deployed\n")
-        after = tmp_path / "c"
-        build(after)
-    finally:
-        app.write_bytes(original)
+    # A copy, never the real one: two runs of the suite side by side used to
+    # race over it, and the loser's "change" stayed in the source.
+    edited = tmp_path / "static"
+    shutil.copytree(STATIC, edited)
+    with (edited / "app.js").open("ab") as app:
+        app.write(b"\n// a change somebody deployed\n")
+    monkeypatch.setattr(build_web, "STATIC", edited)
+    after = tmp_path / "c"
+    build(after)
     assert stamp_of(after) != stamp_of(first), "a changed app.js left the urls alone"
 
 
@@ -217,6 +220,23 @@ def test_the_worker_hands_an_upload_over_in_one_copy(bundle):
     assert "pyodide.toPy(new Uint8Array(data))" in worker
 
 
+def test_a_request_crosses_to_python_as_text(bundle):
+    """Converted by Pyodide instead, a null inside it becomes `jsnull`, which is not
+    None: every setting the page leaves for the server to work out reads as a bad
+    value, in the hosted build and nowhere else."""
+    worker = (bundle / "worker.js").read_text(encoding="utf-8")
+    assert "pyodide.toPy(body)" not in worker
+    assert "body = opts.body;" in (bundle / "transport.js").read_text(encoding="utf-8")
+
+
+def test_the_samples_the_page_offers_are_in_the_bundle(bundle):
+    page = (bundle / "index.html").read_text(encoding="utf-8")
+    offered = set(re.findall(r'data-sample="([^"]+)"', page))
+    assert {"benchy.3mf", "robot.stl", "figure.stl"} <= offered
+    for name in offered:
+        assert (bundle / "samples" / name).exists(), name
+
+
 def test_the_viewer_sizes_itself_in_css_pixels(bundle):
     """`canvas.width` is in device pixels. Comparing it with the CSS size never
     matches on a scaled display, and the drawing buffer was then reallocated on
@@ -229,7 +249,7 @@ def test_the_viewer_sizes_itself_in_css_pixels(bundle):
 def test_every_element_the_script_asks_for_is_on_the_page(bundle):
     """`$()` throws on a missing id, but only once something reaches for it,
     which for a control nobody has pressed yet is in front of a user."""
-    app = (bundle / "app.js").read_text(encoding="utf-8")
+    app = "".join((bundle / n).read_text(encoding="utf-8") for n in ("app.js", "shaping.js"))
     page = (bundle / "index.html").read_text(encoding="utf-8")
     asked = set(re.findall(r"\$\('([A-Za-z0-9_]+)'\)", app))
     there = set(re.findall(r'\bid="([^"]+)"', page))

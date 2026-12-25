@@ -276,6 +276,14 @@ class PolygonAvoidanceField:
         gap = float(solid.distance(shapely.Point(float(xy[0]), float(xy[1]))))
         return max(0.0, gap - self.params.xy_clearance)
 
+    def room_at(self, xy: np.ndarray, layer: int) -> np.ndarray:
+        """:meth:`room` for many positions on one layer, as ``(N, 2)``."""
+        solid = self._solid[self._layer(layer)]
+        if solid is None or solid.is_empty:
+            return np.full(len(xy), np.inf)
+        gap = shapely.distance(solid, shapely.points(xy))
+        return np.maximum(0.0, gap - self.params.xy_clearance)
+
     def contains(self, region: "PolygonRegion | None", xy) -> bool:
         if region is None or region.is_empty:
             return False
