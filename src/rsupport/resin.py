@@ -800,10 +800,7 @@ def _route_to_plate(field: AvoidanceField, xy, top_z: float, bucket: int, lean_i
     if not field.contains(field.reach(bucket, top_layer, lean_idx), cur):
         return None
 
-    # Simplifying the buffered region can nudge its boundary out by up to the
-    # simplify tolerance, so the nearest reachable point can sit a whisker
-    # beyond one layer's travel. Allow for that and no more.
-    slack = field.max_move_at(lean_idx) + max(field.params.nozzle_diameter * 0.25, 1e-3)
+    slack = furthest_step(field, lean_idx)
 
     rows = [(cur[0], cur[1], float(top_z))]
     for layer in range(top_layer - 1, -1, -1):
@@ -819,6 +816,21 @@ def _route_to_plate(field: AvoidanceField, xy, top_z: float, bucket: int, lean_i
 
     rows.reverse()
     return _simplify_path(np.asarray(rows, dtype=np.float64))
+
+
+def furthest_step(field: AvoidanceField, lean_idx: int = 0) -> float:
+    """Most a strut may travel sideways from one layer to the next.
+
+    Simplifying the buffered region can nudge its boundary out by up to the
+    simplify tolerance, so the nearest reachable point can sit a whisker beyond
+    one layer's travel. Allow for that and no more — and never past what prints:
+    at the steepest lean the search tries, the whisker alone is enough to go
+    over the limit.
+    """
+    p = field.params
+    step = field.max_move_at(lean_idx)
+    limit = field.pitch * math.tan(math.radians(p.printable_overhang_deg - 0.5))
+    return min(step + max(p.nozzle_diameter * 0.25, 1e-3), max(step, limit))
 
 
 def _simplify_path(path: np.ndarray) -> np.ndarray:

@@ -53,6 +53,7 @@ from .resin import (
     _shaft_meshes,
     _strut_clear,
     dropped_warnings,
+    furthest_step,
 )
 from .supports import LineXY, PathXY, foot_profile, make_joint, mesh_rings, rings_on_axis, tip_profile
 from .types import SupportBuild, SupportParams, SupportPoint
@@ -365,7 +366,7 @@ def _join(field, a: Branch, b: Branch, layer: int, z: float, params: SupportPara
         return False
 
     lean_idx = max(main.lean_idx, side.lean_idx)
-    steepest = math.degrees(math.atan(_furthest(field, lean_idx, params) / field.pitch))
+    steepest = math.degrees(math.atan(furthest_step(field, lean_idx) / field.pitch))
     least, wanted = _joined_radius(main, side, z, steepest, params)
     # Nor is there room for the ball that close to the plate.
     if least > params.trunk_diameter * 0.5 or least > z:
@@ -395,17 +396,6 @@ def _join(field, a: Branch, b: Branch, layer: int, z: float, params: SupportPara
     return True
 
 
-def _furthest(field, lean_idx: int, params: SupportParams) -> float:
-    """Most a branch may travel sideways in one layer.
-
-    The sweep's own outlines are simplified, so its promise of a next step holds
-    to within that tolerance. Allow for it, but never past what prints.
-    """
-    step = field.max_move_at(lean_idx)
-    hard = field.pitch * math.tan(math.radians(params.printable_overhang_deg - 0.5))
-    return min(step + max(params.nozzle_diameter * 0.25, 1e-3), max(hard, step))
-
-
 def _step(field, b: Branch, towards: Branch | None, layer: int, z: float, params) -> bool:
     """Move one branch down one layer. False when it has nowhere to go."""
     region = field.reach(field.bucket(b.radius), layer, b.lean_idx)
@@ -429,7 +419,7 @@ def _step(field, b: Branch, towards: Branch | None, layer: int, z: float, params
         b.tried[id(towards)] = (0, d) if d < best - step * share * 0.25 else (seen + 1, best)
     if at is None:
         at = field.nearest(region, here)
-        if float(np.linalg.norm(at - here)) > _furthest(field, b.lean_idx, params):
+        if float(np.linalg.norm(at - here)) > furthest_step(field, b.lean_idx):
             return False
 
     r = max(b.radius, _grown(b.carries, z, params))

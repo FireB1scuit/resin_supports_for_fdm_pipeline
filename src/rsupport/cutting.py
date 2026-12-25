@@ -47,6 +47,7 @@ __all__ = [
     "joint_defaults",
     "split_limb",
     "MAGNETS",
+    "preview",
 ]
 
 Shape = Literal["flat", "organic"]
@@ -170,6 +171,30 @@ def _swell(amplitude: float, length: float):
         )
 
     return height
+
+
+def _surface(plain: sections.Section, how: CutParams, params: SupportParams):
+    """``(height function, wave, length)`` of the cut that `how` asks for."""
+    if how.shape != "organic":
+        return (lambda uv: np.zeros(len(uv))), 0.0, 0.0
+    length = max(plain.reach * 1.6, params.nozzle_diameter * 20.0)
+    wanted = plain.reach * 0.14 if how.wave is None else float(how.wave)
+    # Steeper than this and the swell is a cliff, which neither prints cleanly
+    # nor slides together.
+    wave = min(max(wanted, 0.0), length / 8.0)
+    return _swell(wave, length), wave, length
+
+
+def preview(
+    section: sections.Section, how: CutParams, params: SupportParams, steps: int = 25
+) -> np.ndarray:
+    """The cut's surface as a ``(steps, steps, 3)`` grid of points, to draw."""
+    height, _, _ = _surface(section, how, params)
+    axes = meshops.frame(section.normal)
+    t = np.linspace(-1.0, 1.0, steps) * section.reach * 1.3
+    u, v = np.meshgrid(t, t)
+    uv = np.column_stack([u.ravel(), v.ravel()])
+    return (np.column_stack([uv, height(uv)]) @ axes + section.centre).reshape(steps, steps, 3)
 
 
 # --------------------------------------------------------------------------- #
@@ -492,15 +517,11 @@ def cut(
         raise CutError("the cut does not pass through the model")
 
     scale = float(mesh.scale)
+    swell, wave, length = _surface(plain, how, params)
+    step = None
     if how.shape == "organic":
-        length = max(plain.reach * 1.6, params.nozzle_diameter * 20.0)
-        wanted = plain.reach * 0.14 if how.wave is None else float(how.wave)
-        # Steeper than this and the swell is a cliff, which neither prints
-        # cleanly nor slides together.
-        wave = min(max(wanted, 0.0), length / 8.0)
-        if wave < wanted - 1e-6:
+        if how.wave is not None and wave < float(how.wave) - 1e-6:
             warnings.append(f"the wave was held to {wave:.1f} mm; any more would be too steep to fit together")
-        swell = _swell(wave, length)
         step = length / 14.0
 
         def near(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -513,11 +534,6 @@ def cut(
             return hit
 
         v, f = meshops.refine(v, f, near, step)
-    else:
-        step = None
-
-        def swell(uv: np.ndarray) -> np.ndarray:
-            return np.zeros(len(uv))
 
     nudge = sections.off_vertices(v[:, 2] - swell(v[:, :2]), scale)
 
