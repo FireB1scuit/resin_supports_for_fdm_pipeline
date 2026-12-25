@@ -220,6 +220,23 @@ def test_the_worker_hands_an_upload_over_in_one_copy(bundle):
     assert "pyodide.toPy(new Uint8Array(data))" in worker
 
 
+def test_a_request_crosses_to_python_as_text(bundle):
+    """Converted by Pyodide instead, a null inside it becomes `jsnull`, which is not
+    None: every setting the page leaves for the server to work out reads as a bad
+    value, in the hosted build and nowhere else."""
+    worker = (bundle / "worker.js").read_text(encoding="utf-8")
+    assert "pyodide.toPy(body)" not in worker
+    assert "body = opts.body;" in (bundle / "transport.js").read_text(encoding="utf-8")
+
+
+def test_the_samples_the_page_offers_are_in_the_bundle(bundle):
+    page = (bundle / "index.html").read_text(encoding="utf-8")
+    offered = set(re.findall(r'data-sample="([^"]+)"', page))
+    assert {"benchy.3mf", "robot.stl", "figure.stl"} <= offered
+    for name in offered:
+        assert (bundle / "samples" / name).exists(), name
+
+
 def test_the_viewer_sizes_itself_in_css_pixels(bundle):
     """`canvas.width` is in device pixels. Comparing it with the CSS size never
     matches on a scaled display, and the drawing buffer was then reallocated on
@@ -232,7 +249,7 @@ def test_the_viewer_sizes_itself_in_css_pixels(bundle):
 def test_every_element_the_script_asks_for_is_on_the_page(bundle):
     """`$()` throws on a missing id, but only once something reaches for it,
     which for a control nobody has pressed yet is in front of a user."""
-    app = (bundle / "app.js").read_text(encoding="utf-8")
+    app = "".join((bundle / n).read_text(encoding="utf-8") for n in ("app.js", "shaping.js"))
     page = (bundle / "index.html").read_text(encoding="utf-8")
     asked = set(re.findall(r"\$\('([A-Za-z0-9_]+)'\)", app))
     there = set(re.findall(r'\bid="([^"]+)"', page))

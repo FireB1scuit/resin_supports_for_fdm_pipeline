@@ -5,8 +5,9 @@ the same: a resin tip on every contact, sized and aimed by the same code, so it
 snaps off leaving the same dot. What differs is everything under it. Where the
 scaffold keeps every shaft thin and ties them to each other, a tree brings its
 branches together, and what stands on the plate is a few trunks instead of a
-forest of pillars. Less to print and less to cut away, against a scaffold that
-is stiffer and holds a flat underside more evenly::
+forest of pillars. There is less to cut through and it reaches contacts the
+scaffold has to give up on. It is not less plastic: a trunk is a fat thing, and
+on the sample models a tree comes to between the same and a quarter more::
 
     contact ── tip ── branch ──┐
     contact ── tip ── branch ──┴─ trunk ── base
