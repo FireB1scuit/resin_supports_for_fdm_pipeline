@@ -33,7 +33,7 @@ rsupport = "rsupport.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-rsupport = ["web/static/*", "web/static/samples/*"]
+rsupport = ["web/static/*", "web/static/samples/*", "web/static/toolbox/*", "web/static/toolbox/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
