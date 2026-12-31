@@ -68,7 +68,9 @@ def _skip(rel: Path) -> bool:
 #: Each entry must match exactly once. A silent miss would ship a bundle that
 #: looks stamped and still has one un-versioned URL left to go stale.
 ASSET_LINKS: dict[str, tuple[str, ...]] = {
-    "index.html": ("./config.js", "./app.js", "./three.module.js", "./archivo.woff2"),
+    "index.html": ("./config.js", "./app.js", "./three.module.js", "./toolbox/theme.css",
+                   "./toolbox/toolbox.js", "./toolbox/favicon.svg"),
+    "toolbox/theme.css": ("./fonts.css",),
     "app.js": ("./OrbitControls.js", "./STLLoader.js", "./transport.js", "./anatomy.js",
                "./shaping.js"),
     "shaping.js": ("./pose.js",),

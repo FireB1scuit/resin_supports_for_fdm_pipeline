@@ -223,7 +223,7 @@ function matNumerals(size, color) {
   cv.width = cw * cols; cv.height = ch * Math.ceil(n / cols);
   const c = cv.getContext('2d');
   c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
-  c.font = `600 38px Archivo, "Segoe UI", sans-serif`;
+  c.font = `600 38px Barlow, "Segoe UI", sans-serif`;
   const pos = [], uv = [];
   const put = (i, x, y, turn) => {
     const h = 2.6, w = h * cw / ch, cos = Math.cos(turn), sin = Math.sin(turn);
@@ -2920,7 +2920,7 @@ $('theme').onclick = () => {
 applyTheme();
 // The figures on the mat are drawn, not set, so they have to wait for the
 // typeface; until it lands they are in whatever the system has.
-document.fonts.load('600 38px Archivo').then(() => buildMat(matSize)).catch(() => { /* fallback is fine */ });
+document.fonts.load('600 38px Barlow').then(() => buildMat(matSize)).catch(() => { /* fallback is fine */ });
 
 $('helpbtn').onclick = () => $('helpbox').showModal();
 $('helpbox').addEventListener('click', (e) => { if (e.target === $('helpbox')) $('helpbox').close(); });

@@ -997,3 +997,7 @@ python scripts/make_sample.py samples/synthetic_mini.stl
 The robot and the figure were made for this project (`scripts/make_figure.py` builds
 the figure). The boat is [3DBenchy](https://3dbenchy.com) by Creative Tools, now in
 the [public domain](https://3dbenchy.com/license).
+
+## Fire's Toolbox
+
+This tool is part of [Fire's Toolbox](https://fireb1scuit.github.io/FireB1scuit-s-minihobby-toolbox/). The hub button, the banner, the logo and the shared colours come from `src/rsupport/web/static/toolbox`, which is a copy: change them in the [hub repository](https://github.com/FireB1scuit/FireB1scuit-s-minihobby-toolbox) and run `npm run sync` there.

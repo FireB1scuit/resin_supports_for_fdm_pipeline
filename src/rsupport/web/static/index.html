@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>resin supports for FDM</title>
+<link rel="icon" href="./toolbox/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./toolbox/theme.css">
 <style>
   /* What decides the colours here.
 
@@ -23,26 +25,25 @@
      every CAD and slicer user already reads without being told, and it is
      affordable because the rings are a transient overlay that exists only while
      the rotate tool is on. Do not "fix" it back, and do not extend it. */
-  @font-face {
-    font-family: Archivo; src: url("./archivo.woff2") format("woff2");
-    font-weight: 400 700; font-stretch: 88% 112%; font-display: swap;
-  }
+  /* The neutrals, the type and the button edges come from Fire's Toolbox
+     (toolbox/theme.css), which is what makes this look like its neighbours. The
+     hues above do not: they keep the meaning they have here. */
   :root {
     color-scheme: light;
-    --desk: #cfd4d1;          /* the scene behind the mat */
-    --sheet: #f5f7f6;         /* panel and cards */
-    --well: #e4e9e6;          /* number boxes, selects */
-    --rule: #c8d0cc;
-    --rule-2: #8d9994;        /* hover borders, slider track */
-    --ink: #17201d;
-    --ink-2: #51605a;
+    --desk: #ccd6ea;          /* the scene behind the mat */
+    --sheet: #f8f9fd;         /* panel and cards */
+    --well: #e4eaf6;          /* number boxes, selects */
+    --rule: #c5cfe4;
+    --rule-2: #8494b8;        /* hover borders, slider track */
+    --ink: #13203e;
+    --ink-2: #4b5a7d;
     --go: #1d5a4c;            /* the plate's green, as a button */
     --go-ink: #ffffff;
     --focus: #1668c7;
     --ok: #1d6b4a;
     --warn: #855400;
     --err: #c0261c;
-    --shade: 0 1px 2px rgba(18,32,27,.16), 0 6px 18px rgba(18,32,27,.12);
+    --shade: 0 1px 2px rgba(12,24,54,.16), 0 6px 18px rgba(12,24,54,.14);
 
     --mat: #1f5548;
     --mat-line: #34705f;
@@ -63,13 +64,13 @@
   }
   :root[data-theme=dark] {
     color-scheme: dark;
-    --desk: #272d2b;
-    --sheet: #323937;
-    --well: #232927;
-    --rule: #4a5450;
-    --rule-2: #7c8a84;
-    --ink: #eef3f1;
-    --ink-2: #b0bdb7;
+    --desk: #13214a;
+    --sheet: var(--tb-panel);
+    --well: var(--tb-raise);
+    --rule: var(--tb-line);
+    --rule-2: #7389bb;
+    --ink: var(--tb-text);
+    --ink-2: var(--tb-dim);
     --go: #8fd0b6;
     --go-ink: #10231c;
     --focus: #8fc4ff;
@@ -88,18 +89,24 @@
   html, body { height: 100%; margin: 0; }
   body {
     background: var(--desk); color: var(--ink);
-    font: 400 13px/1.45 Archivo, "Segoe UI", system-ui, sans-serif;
-    display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 356px;
+    font: 400 var(--tb-size)/1.4 var(--tb-font);
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) 372px;
     overflow: hidden;
   }
+  html body { display: grid; }
+  toolbox-banner { grid-column: 1 / -1; }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
   button, select {
     font: inherit; color: var(--ink); background: var(--sheet);
-    border: 1px solid var(--rule); border-radius: 6px; padding: 6px 10px; cursor: pointer;
+    border: 1px solid var(--rule); border-radius: var(--tb-radius); padding: 6px 10px; cursor: pointer;
   }
   button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
   button:hover:not(:disabled), select:hover { border-color: var(--rule-2); }
+  /* the buttons that do something are keys, like everywhere in the toolbox */
+  #generate, #download, #choose, .shaping .btns button, .samples button { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--rule-2) 45%, transparent); }
+  #generate.stale, .shaping .btns .go { box-shadow: inset 0 -3px 0 rgba(0,0,0,.28); }
+  :is(#generate, #download, #choose, .shaping .btns button):active:not(:disabled) { box-shadow: none; transform: translateY(1px); }
   button:disabled { opacity: .45; cursor: default; }
   button svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor;
                stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -110,17 +117,17 @@
 
   #top {
     grid-column: 1 / -1; display: flex; align-items: center; gap: 14px;
-    height: 44px; padding: 0 10px 0 16px; z-index: 30;
+    height: var(--tb-bar); padding: 0 12px; z-index: 30;
     background: var(--sheet); border-bottom: 1px solid var(--rule);
   }
-  #top h1 { margin: 0; font-size: 15px; font-weight: 650; font-stretch: 108%; white-space: nowrap; }
+  #top toolbox-button, #top .tb-title { color: var(--ink); }
 
   /* The one place allowed to shout. It is not part of the tool, it is a strip
      of tape stuck across the front of it, and hazard tape is a sign nobody has
      to be taught. The stripes stop short of the sentence so it can be read. */
   #devbar {
     display: flex; align-items: center; height: 24px; margin-inline: auto;
-    background: var(--tape); color: #14120a; font-size: 12px; font-weight: 600;
+    background: var(--tape); color: #14120a; font-size: 13.5px; font-weight: 600;
   }
   #devbar::before, #devbar::after {
     content: ""; flex: none; align-self: stretch; width: 44px;
@@ -164,8 +171,8 @@
     flex: 1; display: block; text-align: left; background: none; border: 0; padding: 6px 4px 6px 9px;
   }
   .mrow b, .mrow small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mrow b { font-weight: 550; }
-  .mrow small { font-size: 12px; color: var(--ink-2); font-feature-settings: "tnum"; }
+  .mrow b { font-weight: 500; }
+  .mrow small { font-size: 13.5px; color: var(--ink-2); font-feature-settings: "tnum"; }
   .mrow .rm { padding: 5px; margin-right: 3px; }
   #addmodel { width: 100%; margin-top: 2px; justify-content: flex-start; padding: 6px 9px; }
 
@@ -189,9 +196,9 @@
   }
   /* The cut and pose tools. Their dials are laid out like the panel's, because
      they are the same kind of thing to put a hand on. */
-  .shaping { width: 272px; padding: 11px 13px 0; max-height: calc(100vh - 150px); overflow-y: auto; }
-  .shaping h2 { margin: 0; font-size: 14px; font-weight: 650; }
-  .shaping .say { margin: 2px 0 8px; color: var(--ink-2); font-size: 12.5px; }
+  .shaping { width: 272px; padding: 11px 13px 0; max-height: calc(100vh - 200px); overflow-y: auto; }
+  .shaping h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  .shaping .say { margin: 2px 0 8px; color: var(--ink-2); font-size: 14px; }
   .shaping .row { grid-template-columns: 62px minmax(0, 1fr) 66px; min-height: 30px; }
   .shaping .row.wide { grid-template-columns: minmax(0, 1fr) auto; }
   .shaping .row label { cursor: default; }
@@ -218,15 +225,15 @@
   .samples { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .samples button { display: block; padding: 7px 10px; text-align: left; }
   .samples b, .samples small { display: block; }
-  .samples b { font-weight: 550; }
-  .samples small { font-size: 12px; color: var(--ink-2); }
+  .samples b { font-weight: 500; }
+  .samples small { font-size: 13.5px; color: var(--ink-2); }
   #samples .samples { grid-template-columns: 1fr; gap: 0; }
   #samples .samples button { border-color: transparent; padding: 5px 9px; }
   #samples .samples button:hover { background: var(--well); border-color: transparent; }
 
   #hint { flex-basis: 100%; pointer-events: none; }
   #hint span {
-    display: inline-block; padding: 4px 9px; border-radius: 6px; font-size: 12.5px;
+    display: inline-block; padding: 4px 9px; border-radius: 6px; font-size: 14px;
     background: color-mix(in srgb, var(--sheet) 88%, transparent); color: var(--ink);
   }
   .sp { flex: 1; }
@@ -237,11 +244,11 @@
   }
   #drop.hide { display: none; }
   #drop .inner { width: min(430px, 100%); padding: 26px 28px 24px; }
-  #drop h2 { margin: 0 0 6px; font-size: 26px; line-height: 1.1; font-weight: 650; font-stretch: 108%; }
-  #drop p { margin: 0; color: var(--ink-2); font-size: 14px; }
+  #drop h2 { margin: 0 0 8px; font-size: 27px; line-height: 1.1; font-weight: 600; }
+  #drop p { margin: 0; color: var(--ink-2); font-size: 15px; }
   #drop .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 12px; }
-  #drop .btns button { padding: 9px 14px; font-size: 14px; }
-  #drop .fine { font-size: 12.5px; }
+  #drop .btns button { padding: 9px 14px 11px; font-size: 15px; font-weight: 600; }
+  #drop .fine { font-size: 14px; }
   #drop .samples { margin: 7px 0 14px; }
   #drop .credit { margin-top: 6px; }
   #drop a { color: inherit; }
@@ -298,7 +305,7 @@
   #drawing .leader-end { fill: var(--ink); }
   #drawing .dim text {
     fill: var(--ink); stroke: var(--sheet); stroke-width: 3.5px; paint-order: stroke; stroke-linejoin: round;
-    font-size: 12px; font-weight: 600; font-feature-settings: "tnum";
+    font-size: 13.5px; font-weight: 600; font-feature-settings: "tnum";
   }
   #parts { display: grid; grid-auto-rows: minmax(0, 1fr); }
   #parts button {
@@ -315,7 +322,7 @@
   .drift.on { opacity: 1; }
 
   .part { padding-top: 14px; }
-  .part h2 { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+  .part h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 
   .row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 70px 22px; align-items: center;
          gap: 8px; min-height: 32px; }
@@ -358,7 +365,7 @@
   }
   #gizmoPanel .num input { width: 34px; }
   .num input::-webkit-outer-spin-button, .num input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-  .num i { flex: none; font-style: normal; font-size: 12px; color: var(--ink-2); }
+  .num i { flex: none; font-style: normal; font-size: 13.5px; color: var(--ink-2); }
 
   /* A dial explains itself out over the canvas rather than over the panel: you
      have to be able to see the thing you are touching while you read about it. */
@@ -388,17 +395,17 @@
                  animation: slide 1.05s ease-in-out infinite; }
   @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
 
-  #stats { padding: 9px 0 10px; color: var(--ink-2); font-size: 12.5px; }
+  #stats { padding: 9px 0 10px; color: var(--ink-2); font-size: 14px; }
   #stats b { color: var(--ink); font-weight: 600; font-feature-settings: "tnum"; }
   #stats .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 1px 14px; }
   #stats .grid span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #stats .bad { display: flex; align-items: center; gap: 7px; margin-top: 5px; color: var(--err); }
   #stats .bad b { color: inherit; }
-  #stats .bad button { margin-left: auto; padding: 2px 8px; font-size: 12px; }
+  #stats .bad button { margin-left: auto; padding: 2px 8px; font-size: 13.5px; }
   #stats .all { display: block; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--rule); }
 
   #actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-  #generate, #download, #dlmore > summary { height: 42px; font-size: 14px; }
+  #generate, #download, #dlmore > summary { height: 42px; font-size: 15px; }
   #genwrap { position: relative; }
   #generate { width: 100%; padding-inline: 8px; white-space: nowrap; background: var(--sheet); border-color: var(--rule-2); font-weight: 600; }
   /* Solid while the supports on screen no longer answer to the dials. */
@@ -427,13 +434,13 @@
   #logbox { margin: 8px -16px -12px; border-top: 1px solid var(--rule); }
   #logbox > summary {
     display: flex; align-items: center; gap: 8px; padding: 6px 16px; cursor: pointer;
-    list-style: none; font-size: 12px; color: var(--ink-2);
+    list-style: none; font-size: 13.5px; color: var(--ink-2);
   }
   #logbox > summary::-webkit-details-marker { display: none; }
   #logbox > summary::after { content: "Log"; margin-left: auto; text-decoration: underline; text-underline-offset: 2px; }
   #logbox[open] > summary::after { content: "Hide"; }
   #logtail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #log { max-height: 150px; overflow-y: auto; padding: 0 16px 9px; font-size: 12px; color: var(--ink-2); }
+  #log { max-height: 150px; overflow-y: auto; padding: 0 16px 9px; font-size: 13.5px; color: var(--ink-2); }
   #log div { white-space: pre-wrap; }
   .e { color: var(--err) !important; }
   .w { color: var(--warn) !important; }
@@ -443,9 +450,9 @@
 
   dialog { color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px;
            box-shadow: var(--shade); width: min(620px, calc(100vw - 24px)); padding: 20px 24px 22px; }
-  dialog::backdrop { background: rgba(10,20,16,.45); }
-  dialog h2 { margin: 0 0 12px; font-size: 19px; font-weight: 650; font-stretch: 108%; }
-  dialog h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+  dialog::backdrop { background: rgba(4,10,23,.6); }
+  dialog h2 { margin: 0 0 12px; font-size: 19px; font-weight: 600; }
+  dialog h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
   dialog .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; }
   dialog dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 0; align-items: baseline; }
   dialog dd { margin: 0; color: var(--ink-2); }
@@ -465,7 +472,7 @@
     #devbar::before, #devbar::after { width: 22px; }
   }
   @media (max-width: 1000px) {
-    body { grid-template-columns: minmax(0, 1fr) 330px; }
+    body { grid-template-columns: minmax(0, 1fr) 345px; }
     #download svg { display: none; }
     .row { grid-template-columns: 82px minmax(0, 1fr) 66px 20px; gap: 6px; }
     #devbar .long { display: none; }
@@ -475,10 +482,10 @@
     #topbar { flex-wrap: wrap; }
   }
   @media (max-width: 720px) {
-    body { grid-template: auto minmax(220px, 42%) minmax(0, 1fr) / minmax(0, 1fr); }
+    body { grid-template: auto auto minmax(220px, 42%) minmax(0, 1fr) / minmax(0, 1fr); }
     aside { border-left: 0; border-top: 1px solid var(--rule); }
     #top { gap: 8px; padding-left: 12px; }
-    #top h1 { font-size: 14px; }
+    #top h1 { font-size: 15px; }
     #devbar::before, #devbar::after { width: 12px; }
     #devbar .tape { padding: 0 7px; }
     .strip { left: 8px; right: 8px; }
@@ -502,11 +509,12 @@
   /* No room beside the title, so the tape goes along the bottom of the bar. */
   @media (max-width: 560px) {
     #top { flex-wrap: wrap; height: auto; padding-top: 5px; gap: 5px 8px; }
-    #top h1 { flex: 1; }
+    #top h1 { flex: 1; font-size: 14px; }
+    #top h1 toolbox-logo { display: none; }
     #devbar { order: 9; flex: 0 0 calc(100% + 22px); margin: 0 -10px 0 -12px; justify-content: space-between; height: 21px; }
     #devbar .short { display: none; }
     #devbar .long { display: inline; }
-    #devbar { font-size: 11.5px; }
+    #devbar { font-size: 13px; }
   }
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
@@ -516,8 +524,10 @@
 </head>
 <body class="empty">
 
+<toolbox-banner current="supports" new-tab></toolbox-banner>
 <header id="top">
-  <h1>resin supports for FDM</h1>
+  <toolbox-button current="supports" new-tab></toolbox-button>
+  <h1 class="tb-title"><toolbox-logo tool="supports"></toolbox-logo>resin supports for FDM</h1>
   <div id="devbar">
     <span class="tape"><span class="long">This website is still in development and is constantly changing</span><span class="short">Still in development</span></span>
   </div>
@@ -1013,6 +1023,7 @@
 </script>
 <!-- Classic, so it runs before the deferred module that reads it. -->
 <script src="./config.js"></script>
+<script type="module" src="./toolbox/toolbox.js"></script>
 <script type="module" src="./app.js"></script>
 </body>
 </html>
