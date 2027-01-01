@@ -147,11 +147,12 @@ const loader = new STLLoader();
 // ---------------------------------------------------------------- scene
 
 const canvas = $('canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+// Transparent, so the stage light behind the canvas (--tb-stage in index.html)
+// is the backdrop: the 3D view stands in the same room as every other tool.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color();   // set from the theme, see applyTheme
 
 // Everything downstream is Z-up, because that is how print beds work. Telling
 // three.js the same avoids transposing coordinates on every message.
@@ -2894,30 +2895,10 @@ document.querySelectorAll('[data-sample]').forEach((b) => b.addEventListener('cl
 // ---------------------------------------------------------------- the page
 
 //
-// Light or dark follows the system until the button is pressed, and after that
-// remembers what was asked for. The scene is not CSS, so it is told.
+// There is one theme, Fire's Toolbox's dark one, so the mat is built once here
+// and again only when it grows or its typeface lands.
 //
-const THEME_KEY = 'rsupport.theme';
-const night = matchMedia('(prefers-color-scheme: dark)');
-
-function savedTheme() {
-  try { return localStorage.getItem(THEME_KEY); } catch { return null; }
-}
-
-function applyTheme() {
-  document.documentElement.dataset.theme = savedTheme() ?? (night.matches ? 'dark' : 'light');
-  scene.background.copy(cssColor('--desk'));
-  buildMat(matSize || MAT_MIN);
-}
-night.addEventListener('change', applyTheme);
-$('theme').onclick = () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  try { localStorage.setItem(THEME_KEY, next); } catch { /* private mode */ }
-  document.documentElement.dataset.theme = next;
-  scene.background.copy(cssColor('--desk'));
-  buildMat(matSize);
-};
-applyTheme();
+buildMat(matSize || MAT_MIN);
 // The figures on the mat are drawn, not set, so they have to wait for the
 // typeface; until it lands they are in whatever the system has.
 document.fonts.load('600 38px Barlow').then(() => buildMat(matSize)).catch(() => { /* fallback is fine */ });
