@@ -22,6 +22,7 @@ weights it was sent. ``static/pose.js`` is that second copy, and
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 
@@ -34,7 +35,7 @@ from . import meshops, sections
 from .cutting import CutError, split_limb
 from .raycast import DownRay
 
-__all__ = ["PoseError", "Rig", "rig_limb", "deform"]
+__all__ = ["PoseError", "Rig", "rig_limb", "deform", "carry_section"]
 
 
 class PoseError(ValueError):
@@ -263,6 +264,43 @@ def deform(
     if (bend or twist or stretch) and _runs_into_itself(rig, out):
         warnings.append("the limb now runs into the rest of the model")
     return out, warnings
+
+
+def carry_section(
+    rig: Rig, section: sections.Section, lift: float = 0.0, swing: float = 0.0,
+    twist: float = 0.0, stretch: float = 0.0,
+) -> sections.Section:
+    """Where ``section`` is once the joint has been moved by :func:`deform`.
+
+    The ring sits in the middle of the band, where everything is moved by half
+    the joint's turn, so it comes out on the plane that halves the bend. That is
+    the plane to hold the *other* side from: the joint is kept as it was posed,
+    and what moves next is the part that stood still.
+    """
+    stretch = max(float(stretch), rig.shortest)
+    n = rig.axes[2]
+    bend = math.hypot(lift, swing)
+    axis = (rig.axes[0] * lift + rig.axes[1] * swing) / bend if bend else None
+
+    def move(p: np.ndarray) -> np.ndarray:
+        q = np.atleast_2d(np.asarray(p, dtype=np.float64)) - rig.centre
+        half = np.full(len(q), 0.5)
+        q = q + n * (stretch * 0.5)
+        if twist:
+            q = _turn(q, n, math.radians(twist) * half)
+        if axis is not None:
+            q = _turn(q, axis, math.radians(bend) * half)
+        return q + rig.centre
+
+    normal = np.asarray(section.normal, dtype=np.float64)
+    if axis is not None:
+        normal = _turn(normal[None], axis, np.array([math.radians(bend) * 0.5]))[0]
+    return dataclasses.replace(
+        section,
+        centre=move(section.centre)[0],
+        normal=normal / np.linalg.norm(normal),
+        loops=[move(loop) for loop in section.loops],
+    )
 
 
 def _runs_into_itself(rig: Rig, posed: trimesh.Trimesh) -> bool:

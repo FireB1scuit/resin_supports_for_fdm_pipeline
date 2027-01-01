@@ -389,10 +389,16 @@ export function createShaping(app) {
     if (!joint || state.busy) return;
     app.busy(true);
     try {
-      if (ask.flip !== joint.flip) {
-        // These numbers were about the other side.
+      await joint.saving;
+      if (ask.flip !== joint.flip && !still(pose)) {
+        // The other side of a joint that has moved: the bend stays, as the
+        // model, one undo of its own. What moves next is what stood still, from
+        // where it now is, so the dials start again at zero.
+        const m = joint.m;
+        await settle();
         Object.assign(pose, REST);
-        if (joint.sent) await send();
+        await rigUp(m, ask);
+        return;
       }
       await rigUp(joint.m, ask);
       if (!still(pose)) await send();
