@@ -301,6 +301,12 @@ If a push to `main` is ever attempted, stop and open a PR instead.
   contact, red failure, green plate (and the generate button). The layer buttons carry those
   colours, so they are the legend; there is no separate one to cover the model with. The
   rotation rings' red/green/blue is the one exemption, recorded at the top of `index.html`.
+- **Everything else wears Fire's Toolbox, and only its dark version.** The neutrals in
+  `index.html`'s `:root` point at the kit's `--tb-*` variables (`static/toolbox/theme.css`,
+  a copy of the hub's kit) and never repeat its hex values; buttons are the kit's keys; the
+  3D view is a transparent canvas over `--tb-stage`. There is no light theme and no toggle —
+  the hub's THEME.md drops a tool's light theme on joining, and having one is what made this
+  page stop matching its neighbours. `tests/test_theme.py` pins it.
 - **The mat's figures are true millimetres.** It is rebuilt at a new size (`buildMat`), never
   scaled, and only ever grows. It writes no depth and is one-sided, so nothing on it can
   flicker and the bases can still be seen from underneath. Its shadow is redrawn only when
