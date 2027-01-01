@@ -135,6 +135,42 @@ def test_a_posed_limb_goes_back_to_exactly_where_it_was(ask):
     assert np.allclose(vertices(ask, sid), before, atol=1e-5)
 
 
+def test_the_other_side_keeps_the_pose_it_was_given(ask):
+    """Switching sides is not a reset. The bend stays as the model, one undo of
+    its own, and the next move is of the part that stood still."""
+    _, sid = start(ask)
+    before = vertices(ask, sid)
+    assert ask("POST", f"/api/rig/{sid}", {"point": forearm(ask, sid)})[0] == 200
+    status, posed = ask("POST", f"/api/pose/{sid}", {"lift": 40})
+    assert status == 200 and posed["undo"] == 1
+    raised = vertices(ask, sid)
+
+    status, info = ask("POST", f"/api/rig/{sid}", {"flip": True})
+    assert status == 200
+    assert np.allclose(vertices(ask, sid), raised, atol=1e-5)
+    # The rig is of the model as posed, not as it was before.
+    status, raw = ask("GET", f"/api/rig/{sid}")
+    nv = int(np.frombuffer(raw, "<u4", 1, 0)[0])
+    rig = np.frombuffer(raw, "<f4", nv * 3, 8).reshape(-1, 3)
+    assert np.allclose(rig.min(axis=0), raised.min(axis=0), atol=1e-3)
+    assert np.allclose(rig.max(axis=0), raised.max(axis=0), atol=1e-3)
+    # ...and what moves now is the rest of the figure, with the forearm held.
+    weight = np.frombuffer(raw, "<f4", nv, 8 + nv * 12)
+    assert (weight == 1).sum() > 10 * (weight == 0).sum()
+
+    # Zero on this side is the pose from the other one, not the file's.
+    status, got = ask("POST", f"/api/pose/{sid}", {})
+    assert status == 200 and got["undo"] == 1
+    assert np.allclose(vertices(ask, sid), raised, atol=1e-5)
+
+    status, got = ask("POST", f"/api/pose/{sid}", {"swing": 20})
+    assert status == 200 and got["undo"] == 2
+    assert ask("POST", f"/api/unpose/{sid}")[1]["undo"] == 1
+    assert np.allclose(vertices(ask, sid), raised, atol=1e-5)
+    assert ask("POST", f"/api/unpose/{sid}")[1]["undo"] == 0
+    assert np.allclose(vertices(ask, sid), before, atol=1e-5)
+
+
 def test_the_pieces_of_a_cut_stand_in_for_the_model_and_can_be_supported(ask):
     wid, sid = start(ask)
     s = ask("POST", f"/api/section/{sid}", {"point": forearm(ask, sid)})[1]
