@@ -60,7 +60,6 @@
     --c-gizmo-x: #ff0000;
     --c-gizmo-y: #00d43f;
     --c-gizmo-z: #3b7bff;
-    --tape: #f2c200;
   }
   :root[data-theme=dark] {
     color-scheme: dark;
@@ -122,19 +121,8 @@
   }
   #top toolbox-button, #top .tb-title { color: var(--ink); }
 
-  /* The one place allowed to shout. It is not part of the tool, it is a strip
-     of tape stuck across the front of it, and hazard tape is a sign nobody has
-     to be taught. The stripes stop short of the sentence so it can be read. */
-  #devbar {
-    display: flex; align-items: center; height: 24px; margin-inline: auto;
-    background: var(--tape); color: #14120a; font-size: 13.5px; font-weight: 600;
-  }
-  #devbar::before, #devbar::after {
-    content: ""; flex: none; align-self: stretch; width: 44px;
-    background: repeating-linear-gradient(-45deg, #14120a 0 7px, var(--tape) 7px 14px);
-  }
-  #devbar .tape { padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #devbar .short { display: none; }
+  /* the title on the left, the theme and help buttons on the right */
+  #theme { margin-left: auto; }
 
   .bubble, #help {
     background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; box-shadow: var(--shade);
@@ -469,14 +457,11 @@
   }
   @media (max-width: 1180px) {
     #layers button { padding: 5px 7px; }
-    #devbar::before, #devbar::after { width: 22px; }
   }
   @media (max-width: 1000px) {
     body { grid-template-columns: minmax(0, 1fr) 345px; }
     #download svg { display: none; }
     .row { grid-template-columns: 82px minmax(0, 1fr) 66px 20px; gap: 6px; }
-    #devbar .long { display: none; }
-    #devbar .short { display: inline; }
     #modelsSection { width: 190px; }
     .set .t { display: none; }
     #topbar { flex-wrap: wrap; }
@@ -486,8 +471,6 @@
     aside { border-left: 0; border-top: 1px solid var(--rule); }
     #top { gap: 8px; padding-left: 12px; }
     #top h1 { font-size: 15px; }
-    #devbar::before, #devbar::after { width: 12px; }
-    #devbar .tape { padding: 0 7px; }
     .strip { left: 8px; right: 8px; }
     #topbar { top: 8px; }
     #botbar { bottom: 8px; }
@@ -506,15 +489,9 @@
     .row { grid-template-columns: 104px minmax(0, 1fr) 72px 22px; min-height: 36px; }
     dialog .cols { grid-template-columns: 1fr; }
   }
-  /* No room beside the title, so the tape goes along the bottom of the bar. */
   @media (max-width: 560px) {
-    #top { flex-wrap: wrap; height: auto; padding-top: 5px; gap: 5px 8px; }
     #top h1 { flex: 1; font-size: 14px; }
     #top h1 toolbox-logo { display: none; }
-    #devbar { order: 9; flex: 0 0 calc(100% + 22px); margin: 0 -10px 0 -12px; justify-content: space-between; height: 21px; }
-    #devbar .short { display: none; }
-    #devbar .long { display: inline; }
-    #devbar { font-size: 13px; }
   }
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
@@ -528,9 +505,6 @@
 <header id="top">
   <toolbox-button current="supports"></toolbox-button>
   <h1 class="tb-title"><toolbox-logo tool="supports"></toolbox-logo>resin supports for FDM</h1>
-  <div id="devbar">
-    <span class="tape"><span class="long">This website is still in development and is constantly changing</span><span class="short">Still in development</span></span>
-  </div>
   <button type="button" class="plain" id="theme" title="Switch between light and dark" aria-label="Switch between light and dark">
     <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 2.2a5.8 5.8 0 0 1 0 11.6z" fill="currentColor"/></svg>
   </button>

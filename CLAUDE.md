@@ -359,6 +359,11 @@ If a push to `main` is ever attempted, stop and open a PR instead.
     figure and robot, not on cylinders, where the bug does not show.
   - A pose is absolute: the four numbers are where the joint *is*, always applied to the
     mesh it was picked in, and all zeros is exactly where it started.
+  - A pose is the model the moment a dial lets go; Done only puts the tool down.
+    **Other side never resets a moved joint**: the bend is kept as its own undo step
+    and the other side is rigged on the posed model, round the ring carried to the
+    plane that halves the bend (`posing.carry_section`). Ctrl+Z is how a pose is
+    taken back, not switching sides.
   - `static/pose.js` moves the limb while it is dragged and `posing.deform` moves it for
     real. They are the same sums twice and `tests/test_posing.py` runs both through node
     where there is one. Change one and the model jumps when it is let go of.

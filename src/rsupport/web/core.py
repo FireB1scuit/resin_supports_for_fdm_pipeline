@@ -22,6 +22,7 @@ because one of the two callers needs one and the other can ignore it.
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import threading
 import time
@@ -103,6 +104,9 @@ class Joint:
     turn: np.ndarray
     shift: np.ndarray
     moved: bool = False
+    #: Which side of the ring moves, and where it has been moved to.
+    flip: bool = False
+    pose: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
 
 
 def ray_for(session: Session) -> DownRay:
@@ -628,7 +632,10 @@ def run_rig(
     """Get a joint ready to move: the one at `point`, or the last one again.
 
     Asking again without a point is what the softness and the "other side"
-    controls do. It starts from the model as it was before that joint moved.
+    controls do. Softness starts from the model as it was before that joint
+    moved. The other side of a joint that *has* moved keeps it where it is: that
+    pose is already the model, one undo of its own, and the new rig is of the
+    model as it now stands, round the ring where the bend left it.
     """
     session.params = resolve_params(session, **patch)
     joint = session.joint
@@ -642,6 +649,16 @@ def run_rig(
             raise StageError(422, "no limb there")
         standing, original = session.oriented, session.original
         turn, shift, moved = session.turn, _shift(session), False
+    elif bool(flip) != joint.flip and joint.moved:
+        section = posing.carry_section(joint.rig, joint.section, *joint.pose)
+        # The rig was of the model where it stood then; it has been stood back
+        # on the plate since.
+        delta = _shift(session) - joint.shift
+        section = dataclasses.replace(
+            section, centre=section.centre + delta, loops=[loop + delta for loop in section.loops]
+        )
+        standing, original = session.oriented, session.original
+        turn, shift, moved = session.turn, _shift(session), False
     else:
         section, standing, original = joint.section, joint.standing, joint.original
         turn, shift, moved = joint.turn, joint.shift, joint.moved
@@ -649,7 +666,8 @@ def run_rig(
         rig = posing.rig_limb(standing, section, soft=soft, flip=flip)
     except posing.PoseError as exc:
         raise StageError(422, str(exc)) from exc
-    session.joint = Joint(rig, section, standing, original, turn, shift, moved)
+    pose = joint.pose if moved else (0.0, 0.0, 0.0, 0.0)
+    session.joint = Joint(rig, section, standing, original, turn, shift, moved, bool(flip), pose)
     return {
         "centre": rig.centre.tolist(),
         "axes": rig.axes.tolist(),
@@ -700,6 +718,7 @@ def run_pose(
     warnings: list[str] = []
     if any(values):
         posed, warnings = posing.deform(joint.rig, *values)
+        joint.pose = tuple(values)
         if not joint.moved:
             session.history.append(joint.original)
         joint.moved = True
@@ -709,6 +728,7 @@ def run_pose(
     elif joint.moved:
         session.history.pop()
         joint.moved = False
+        joint.pose = (0.0, 0.0, 0.0, 0.0)
         session.original = joint.original
         _stand(session)
     return {
