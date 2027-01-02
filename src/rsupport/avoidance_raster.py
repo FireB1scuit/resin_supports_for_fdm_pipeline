@@ -325,6 +325,7 @@ class RasterAvoidanceField:
         # search can ask for a bigger per-layer move than `max_move` alone
         # would suggest. Padding beyond that is quadratic in wasted cells.
         margin = (float(self.radii[-1]) + params.xy_clearance) + 2.0 * float(self.max_moves[-1])
+        self._margin = margin
         self.bed = box(lo[0] - margin, lo[1] - margin, hi[0] + margin, hi[1] + margin)
 
         cell = self._cell_size(margin, lo, hi)
@@ -630,6 +631,18 @@ class RasterAvoidanceField:
         if not math.isfinite(gap):
             return float("inf")
         return max(0.0, gap - self.params.xy_clearance - self._slack)
+
+    def room_at(self, xy: np.ndarray, layer: int) -> np.ndarray:
+        """:meth:`room` for many positions on one layer, as ``(N, 2)``.
+
+        Never more than is certain: a cell beyond `_band` only says that nothing
+        is nearer than that, and one off the lattice that nothing is nearer than
+        its margin. Somebody stepping outward has to be able to trust the step.
+        """
+        ix, iy, inside = self._lattice.index(xy[:, 0], xy[:, 1])
+        gap = np.full(len(xy), min(self._band, self._margin), dtype=np.float64)
+        gap[inside] = np.minimum(self._dist[self._layer(layer), iy[inside], ix[inside]], self._band)
+        return np.maximum(0.0, gap - self.params.xy_clearance - self._slack)
 
     def contains(self, region: RasterRegion | None, xy) -> bool:
         if region is None or region.is_empty:

@@ -1,0 +1,42 @@
+/* Fire's Toolbox colours, type and buttons, taken from the burning cookie: a dark blue kitchen, and
+   one warm light. Copied from the toolbox hub, so change it there. Every tool maps its own names
+   onto these. Flame means "do this" or "this is on"; it is never just decoration. */
+@import "./fonts.css";
+:root {
+  --tb-night: #081020;   /* behind everything */
+  --tb-panel: #0f1b36;   /* bars and side panels */
+  --tb-raise: #1a2a50;   /* buttons, cards, rows */
+  --tb-raise-2: #243868; /* the same, under the pointer */
+  --tb-line: #2c4070;
+  --tb-line-2: #56709f;
+  --tb-text: #f6eee7;
+  --tb-dim: #aebbd9;
+  --tb-flame: #ff8f3d;
+  --tb-flame-2: #ffa962;
+  --tb-coal: #c4541c;    /* the lower edge of a lit button */
+  --tb-on-flame: #200d03;
+  --tb-glow: #3a2130;    /* a chosen option, lit from the side */
+  --tb-cream: #fbe3cc;
+  --tb-ok: #86dcab;
+  --tb-warn: #ffd166;
+  --tb-bad: #ff8b7e;
+  --tb-focus: #ffd166;
+  --tb-font: Barlow, "Segoe UI", system-ui, sans-serif;
+  --tb-display: "Dela Gothic One", Barlow, "Arial Black", sans-serif;
+  --tb-size: 15px;
+  --tb-radius: 8px;
+  --tb-bar: 60px;        /* height of a tool's own top bar */
+  --tb-banner: 34px;
+  --tb-stage: radial-gradient(ellipse 80% 75% at 50% 45%, #2c4478 0%, #152449 52%, #0a142b 100%);
+  /* buttons are keys: flat, with a thick lower edge that goes down when pressed */
+  --tb-key: inset 0 -2px 0 rgba(4, 9, 22, .45);
+  --tb-key-lit: inset 0 -2px 0 var(--tb-coal);
+}
+
+/* the parts every tool page has: the banner across the top, and its own logo beside its name */
+toolbox-banner { display: block; flex: none; height: var(--tb-banner); background: #7c2a12; }
+toolbox-button { width: 67px; height: 44px; }
+body:has(> toolbox-banner) { display: flex; flex-direction: column; height: 100dvh; margin: 0; }
+body > toolbox-banner + * { flex: 1 1 0; min-height: 0; }
+.tb-title { display: flex; align-items: center; gap: 10px; margin: 0; font: 400 19px/1.1 var(--tb-display); letter-spacing: 0; color: var(--tb-cream); white-space: nowrap; }
+.tb-title toolbox-logo { width: 36px; height: 36px; }

@@ -1,0 +1,8 @@
+/* Fire's Toolbox type (SIL Open Font License 1.1). Copied from the toolbox hub, so change it there. */
+@font-face { font-family: Barlow; font-weight: 400; font-display: swap; src: url("./fonts/barlow-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: Barlow; font-weight: 500; font-display: swap; src: url("./fonts/barlow-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: Barlow; font-weight: 600; font-display: swap; src: url("./fonts/barlow-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: Barlow; font-weight: 700; font-display: swap; src: url("./fonts/barlow-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Dela Gothic One"; font-weight: 400; font-display: swap; src: url("./fonts/dela-gothic-one-latin-400-normal.woff2") format("woff2"); }
+toolbox-button:not(:defined) { display: inline-block; width: 67px; height: 44px; }
+toolbox-logo:not(:defined) { display: inline-block; width: 36px; height: 36px; }

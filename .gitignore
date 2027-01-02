@@ -19,3 +19,6 @@ uploads/
 # large sample meshes — keep only tiny synthetic ones
 samples/*.stl
 !samples/synthetic_*.stl
+
+# worktrees other sessions left behind; a stale one makes `git status` fail outright
+.claude/worktrees/

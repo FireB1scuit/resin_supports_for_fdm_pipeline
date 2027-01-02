@@ -17,6 +17,7 @@ from typing import Literal
 import numpy as np
 
 TipStyle = Literal["conical", "spherical"]
+SupportStyle = Literal["resin", "tree"]
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,14 @@ class SupportParams:
     nozzle_diameter: float = 0.2
     layer_height: float = 0.08
     support_layer_height: float = 0.16
+
+    # --- what stands under the tips ---
+    # "resin" is the scaffold: thin shafts tied to each other. "tree" is branches
+    # that join into trunks on the way down (`rsupport.tree`). The tips, the base
+    # and every guarantee about the model are the same either way.
+    support_style: SupportStyle = "resin"
+    # Trees only: widest a trunk may grow, however much it is carrying.
+    trunk_diameter: float = 3.0
 
     # --- contact tip: the part that touches the model ---
     tip_diameter: float = 0.3
@@ -263,6 +272,8 @@ class SupportBuild:
     n_points: int = 0
     #: Cross-link struts built. A pair of shafts tied at four heights is four.
     n_braces: int = 0
+    #: Trunks standing on the plate, for tree supports.
+    n_trunks: int = 0
     dropped: list[SupportPoint] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     #: Junction balls, as ``(x, y, z, radius)`` rows — every point where a strut

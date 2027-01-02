@@ -115,7 +115,7 @@ async function request(path, opts = {}) {
     data = await file.arrayBuffer();
     filename = file.name;
   } else if (typeof opts.body === 'string') {
-    body = JSON.parse(opts.body);
+    body = opts.body;
   }
 
   // The upload buffer is transferred, not copied — a 50 MB STL should not be

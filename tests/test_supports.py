@@ -351,7 +351,7 @@ def test_empty_point_list():
 def test_ledge_support_lands_on_the_plate():
     # The disc is pinned rather than taken from the preset because this scene
     # has a stem 3.5 mm away, and the shipped default is wider than the gap —
-    # which is `_foot_radius` doing its job, tested on its own below. What is
+    # which trims it, tested on its own below. What is
     # being tested here is that a plate landing gets the full disc when there
     # is room for it, so the scene has to have room for it.
     params = PARAMS.with_(foot_diameter=5.0)
@@ -370,36 +370,95 @@ def test_ledge_support_lands_on_the_plate():
     assert width == pytest.approx(params.foot_diameter, rel=1e-6)
 
 
-def test_a_disc_too_wide_for_the_gap_shrinks_rather_than_fusing_into_the_wall():
-    """The one place the disc's width is not its own business.
+def outline_at_plate(build, at) -> np.ndarray:
+    """The corners of the base standing nearest ``at``, relative to it."""
+    low = build.mesh.vertices[build.mesh.vertices[:, 2] < 1e-9][:, :2] - np.asarray(at, dtype=float)
+    return low[np.linalg.norm(low, axis=1) <= PARAMS.foot_diameter * 0.5 + 1e-6]
 
-    A base is several times fatter than the shaft under it, and a shaft that
-    routed around something comes down hard against that thing's clearance
-    boundary — so a full-width disc there reaches straight back into the
-    sculpt and welds the support to the model at the one place a blade cannot
-    get in. `_foot_radius` gives up width instead, and only as much as it must.
 
-    This scene is the case: the stem edge is 3.5 mm from the landing and the
-    shipped disc is 10 mm across, so it cannot have what it wants.
+def test_a_base_beside_the_model_has_only_the_part_in_the_way_cut_out():
+    """A base is several times fatter than its shaft, so one that comes down
+    beside the model reaches back into it. What would touch is cut away, a set
+    gap short of the model, and the rest keeps its full width.
+
+    The stem's face is 3.5 mm from the landing here and the base wants 5 mm.
     """
     model = table(bar_z=10.0)
     build = build_supports(model, [down_point(5.0, 0.0, 10.0)], PARAMS)
+    base = outline_at_plate(build, (5.0, 0.0))
+    full = PARAMS.foot_diameter * 0.5
+    assert full > 3.5 - PARAMS.xy_clearance, "scene must be the tight case"
 
-    near_plate = build.mesh.vertices[build.mesh.vertices[:, 2] < 1e-9]
-    width = 2 * np.linalg.norm(near_plate[:, :2] - np.array([5.0, 0.0]), axis=1).max()
+    away = base[base[:, 0] > 0.5]
+    assert np.linalg.norm(away, axis=1).max() == pytest.approx(full, rel=1e-6)
+    assert np.ptp(base[:, 1]) > 1.9 * full, "still full width along the wall"
 
-    room = 2 * (3.5 - PARAMS.xy_clearance)
-    assert PARAMS.foot_diameter > room, "scene must be the tight case"
-    assert width <= room + 1e-6, "never wider than the gap it has to fit"
-    # It gives up its width, not the foot — and gives up only what it must. The
-    # polygon sweep lands on the gap exactly (6.200); the raster one quantises
-    # and comes in a shade under (6.018), because a lattice cell rounds toward
-    # refusing a position. The floor here is that backend tolerance, not slack.
-    assert width >= room * 0.95
-    assert width > PARAMS.shaft_lower_diameter, "a shrunk disc is still a disc"
-    # And that is what the width bought — the stem is left its clearance.
-    assert near_plate[:, 0].min() - 1.5 >= PARAMS.xy_clearance - 1e-6
+    # The gap is the clearance: never less, and no more than it has to be. The
+    # raster field rounds toward refusing ground, hence the few hundredths.
+    gap = 3.5 + base[np.abs(base[:, 1]) < 3.0][:, 0].min()
+    assert PARAMS.xy_clearance - 1e-6 <= gap <= PARAMS.xy_clearance + 0.25
     assert_printable(build.mesh, PARAMS, model, joints=build.joints)
+
+
+def test_a_support_right_against_the_model_still_gets_a_base():
+    """The one that used to stand on its bare end: no room on one side took the
+    width away on every side, from the support most in need of it."""
+    model = table(bar_z=10.0)
+    near = 1.5 + PARAMS.xy_clearance + PARAMS.shaft_lower_diameter * 0.5 + 0.15
+    build = build_supports(model, [down_point(near, 0.0, 10.0)], PARAMS)
+    assert not build.dropped
+    low = build.mesh.vertices[build.mesh.vertices[:, 2] < 1e-9][:, :2]
+    assert low[:, 0].min() >= 1.5 + PARAMS.xy_clearance - 1e-6
+    assert low[:, 0].max() > near + 0.45 * PARAMS.foot_diameter
+    assert np.ptp(low[:, 1]) > 0.9 * PARAMS.foot_diameter
+    assert_printable(build.mesh, PARAMS, model, joints=build.joints)
+
+
+def test_a_base_goes_under_the_model_only_as_far_as_it_stays_clear_of_it():
+    """A disc is lower than the cone on it, so it can slide in under an edge the
+    cone has to stop for."""
+    from rsupport.avoidance import AvoidanceField
+    from rsupport.resin import mesh_standing
+    from rsupport.supports import foot_profile, rings_on_axis
+
+    gap = PARAMS.xy_clearance
+    for under in (PARAMS.foot_height + 3.0 * gap, PARAMS.foot_height + 0.2 * gap):
+        slab = trimesh.creation.box(extents=(20, 40, 6))
+        slab.apply_translation([12.0, 0, 3.0 + under])  # from x = 2, `under` off the plate
+        field = AvoidanceField(slab, PARAMS, top_z=8.0)
+        profile = list(foot_profile(
+            0.0, PARAMS.foot_height, PARAMS.foot_diameter * 0.5, PARAMS.shaft_lower_diameter * 0.5,
+            PARAMS.join_cone_height, PARAMS.join_cone_diameter))
+        foot_top = float(profile[-1][0])
+        axis = lambda z: np.zeros(2)  # noqa: E731
+        rings = rings_on_axis(axis, [*profile, (8.0, PARAMS.shaft_lower_diameter * 0.5)])
+        mesh = mesh_standing(rings, axis, PARAMS.foot_height, foot_top, field, PARAMS)
+
+        assert mesh.is_watertight and mesh.volume > 0
+        v = mesh.vertices
+        beside = v[v[:, 2] > under - gap + 1e-6]
+        assert beside[:, 0].max() <= 2.0 - gap + 1e-6, "reaches the slab"
+        disc = v[v[:, 2] <= PARAMS.foot_height + 1e-6][:, 0].max()
+        if under > PARAMS.foot_height + gap:
+            assert disc == pytest.approx(PARAMS.foot_diameter * 0.5, rel=0.01), "there was room underneath"
+        else:
+            assert disc <= 2.0 - gap + 1e-6
+        assert_printable(mesh, PARAMS)
+
+
+def test_any_bite_out_of_a_base_leaves_a_closed_printable_solid():
+    from rsupport.supports import foot_corners, mesh_trimmed
+
+    n = PARAMS.ring_sections
+    rings = np.array([
+        [0, 0, 0.0, 5.0], [0, 0, 0.6, 5.0], [0, 0, 0.6001, 2.0], [0, 0, 1.8, 0.8], [0.3, 0, 6.0, 0.8], [0.3, 0, 8.0, 0.5],
+    ])
+    rng = np.random.default_rng(7)
+    for _ in range(40):
+        room = np.repeat(rng.uniform(0.0, 6.0, n), len(foot_corners(n)[1]) // n)
+        mesh = mesh_trimmed(rings, n, 1.8, np.tile(room, (4, 1)))
+        assert mesh.is_watertight and mesh.is_winding_consistent and mesh.volume > 0
+        assert_printable(mesh, PARAMS)
 
 
 def test_the_base_can_be_turned_off_entirely():
@@ -627,8 +686,9 @@ def test_rerunning_on_an_edited_list_is_independent():
 def test_supports_mesh_excludes_the_model():
     model = table(bar_z=10.0)
     build = build_supports(model, ledge_grid(10.0), PARAMS)
-    assert len(build.mesh.faces) < len(model.faces) + 10_000
     # Nothing of the bar itself leaked into the supports mesh.
+    ours = {tuple(v) for v in np.round(build.mesh.vertices, 6)}
+    assert not ours & {tuple(v) for v in np.round(model.vertices, 6)}
     assert build.mesh.bounds[1][2] <= 10.0 + PARAMS.tip_penetration + 1e-9
 
 

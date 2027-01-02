@@ -92,6 +92,26 @@ Per point: cast down (Stage 1 raycaster) to find whether the pillar lands on the
 
 **Self-printability assertion** (a real test, run in CI): every triangle of the generated support geometry must have an overhang angle within printable limits. If our own supports need supports, the generator is wrong.
 
+**Since built:** the scaffold in `resin.py` replaced the pillars described above, and
+trees (`tree.py`) were added beside it as a choice. Both share tips, bases and the
+collision sweep.
+
+## Shaping — cut and pose
+
+Two things done to the model before any support exists, so they sit in front of
+Stage 2 and hand it an ordinary mesh.
+
+- **Finding the limb** (`sections.py`) — from one click, the shortest closed outline
+  round it, then squared to the limb by following the centres of the slices either side.
+- **Cut** (`cutting.py`) — split along a flat or wavy surface, close both sides with the
+  same cap, and grow pegs or sockets out of that cap. The two halves share every vertex
+  of the seam, so they fit exactly and their volumes add up to the original's.
+- **Pose** (`posing.py`) — one weight per vertex, 0 on the body to 1 on the limb, spread
+  over a band; bend, twist and stretch are each scaled by it. Always worked out from the
+  pose the joint was picked in, so zero is where it started.
+- **No boolean library** (`meshops.py`) — Pyodide has none, and shapely's overlays can
+  take the interpreter down there.
+
 ## Stage 4 — The browser app
 
 `python -m rsupport.web` → serves on localhost, opens the browser.

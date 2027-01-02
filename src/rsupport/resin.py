@@ -73,10 +73,12 @@ from .raycast import DownRay
 from .supports import (
     LineXY,
     PathXY,
+    foot_corners,
     foot_profile,
     make_joint,
     make_strut,
     mesh_rings,
+    mesh_trimmed,
     rings_on_axis,
     tip_profile,
 )
@@ -400,7 +402,13 @@ def _plan_shafts(field: AvoidanceField, ray: DownRay, points, params: SupportPar
 
     shafts = _absorb_neighbours(field, ray, shafts, params)
 
-    n_stranded = len(dropped) - n_unreachable
+    warnings += dropped_warnings(n_unreachable, len(dropped) - n_unreachable, params)
+    return shafts, dropped, warnings
+
+
+def dropped_warnings(n_unreachable: int, n_stranded: int, params: SupportParams) -> list[str]:
+    """What to tell somebody about contacts that got no support, and why."""
+    warnings = []
     if n_unreachable:
         warnings.append(
             f"{n_unreachable} contact point(s) could not be reached by a tip from any direction"
@@ -417,7 +425,7 @@ def _plan_shafts(field: AvoidanceField, ray: DownRay, points, params: SupportPar
             "supports are restricted to the build plate; starting them on the model "
             "is not implemented yet"
         )
-    return shafts, dropped, warnings
+    return warnings
 
 
 def _absorb_neighbours(
@@ -794,10 +802,7 @@ def _route_to_plate(field: AvoidanceField, xy, top_z: float, bucket: int, lean_i
     if not field.contains(field.reach(bucket, top_layer, lean_idx), cur):
         return None
 
-    # Simplifying the buffered region can nudge its boundary out by up to the
-    # simplify tolerance, so the nearest reachable point can sit a whisker
-    # beyond one layer's travel. Allow for that and no more.
-    slack = field.max_move_at(lean_idx) + max(field.params.nozzle_diameter * 0.25, 1e-3)
+    slack = furthest_step(field, lean_idx)
 
     rows = [(cur[0], cur[1], float(top_z))]
     for layer in range(top_layer - 1, -1, -1):
@@ -813,6 +818,21 @@ def _route_to_plate(field: AvoidanceField, xy, top_z: float, bucket: int, lean_i
 
     rows.reverse()
     return _simplify_path(np.asarray(rows, dtype=np.float64))
+
+
+def furthest_step(field: AvoidanceField, lean_idx: int = 0) -> float:
+    """Most a strut may travel sideways from one layer to the next.
+
+    Simplifying the buffered region can nudge its boundary out by up to the
+    simplify tolerance, so the nearest reachable point can sit a whisker beyond
+    one layer's travel. Allow for that and no more — and never past what prints:
+    at the steepest lean the search tries, the whisker alone is enough to go
+    over the limit.
+    """
+    p = field.params
+    step = field.max_move_at(lean_idx)
+    limit = field.pitch * math.tan(math.radians(p.printable_overhang_deg - 0.5))
+    return min(step + max(p.nozzle_diameter * 0.25, 1e-3), max(step, limit))
 
 
 def _simplify_path(path: np.ndarray) -> np.ndarray:
@@ -1418,16 +1438,23 @@ def _link_ends(a: Shaft, b: Shaft, z: float, tan_a: float, hi: float):
     is wherever it stands. A *routed* shaft is not: its axis has moved by the
     time the link meets it, so the horizontal span — and therefore the vertical
     run that keeps the link at ``angle`` — depends on the very heights being
-    solved for. Both shafts lean by at most one ``max_move`` per layer, so the
-    dependence is weak and a couple of passes settle it.
+    solved for. A straight shaft settles in one pass. One leaning away from the
+    link at the routing limit closes in on the answer by only a tenth or so a
+    pass, so this goes on until it *has* settled: stopping early leaves the link
+    at whatever angle it had got to, which on a sculpt that bends its shafts was
+    up to 5 degrees past what prints.
     """
     p0 = np.append(a.xy_at(z), z)
     z1 = z
-    for _ in range(3):
-        span = float(np.linalg.norm(b.xy_at(z1) - p0[:2]))
-        z1 = z + span * tan_a
+    for _ in range(200):
+        last = z1
+        z1 = z + float(np.linalg.norm(b.xy_at(z1) - p0[:2])) * tan_a
         if z1 > hi:
             return None
+        if abs(z1 - last) < 1e-6:
+            break
+    else:
+        return None  # a shaft with a kink there can have it hop back and forth
     p1 = np.append(b.xy_at(z1), z1)
     if z1 - z <= _EPS:
         return None
@@ -1465,41 +1492,108 @@ def link_angle(params: SupportParams) -> float | None:
 # --------------------------------------------------------------------------- #
 
 
-def _foot_radius(
-    shaft: Shaft, total_h: float, field: AvoidanceField, params: SupportParams, want: float
-) -> float:
-    """``want``, shrunk to whatever fits beside the model.
-
-    Used for both the disc and the join cone — each may want a different
-    width (``params.foot_diameter`` / ``params.join_cone_diameter``), but they
-    occupy the same column, so both are checked against the same ``total_h``
-    (disc height plus join cone height) rather than their own slice of it.
+def mesh_standing(
+    rings: np.ndarray, axis: PathXY, disc_top: float, foot_top: float,
+    field: AvoidanceField, params: SupportParams,
+) -> trimesh.Trimesh:
+    """Loft a support standing on the plate, with its foot trimmed round the model.
 
     A base is much fatter than the shaft it sits under — 10 mm against 1.2 mm —
-    and until shafts routed around obstacles it was never in a position where
-    that mattered: a blocked shaft stood on the model, so a shaft that reached
-    the plate had reached it down a clear column. A routed shaft comes down
-    *beside* whatever it stepped around, hard against the clearance boundary,
-    and a full-width disc there reaches straight back into the sculpt.
+    and a routed shaft comes down *beside* whatever it stepped around, hard
+    against the clearance boundary. A full disc there reaches back into the
+    sculpt and fuses the support to it at the one place a blade cannot get in.
 
-    Overlap at the plate itself is fine and deliberate — the model's own
-    footprint and the feet are all printed flat on glass, and neighbouring feet
-    are supposed to merge into a raft. Overlap with a wall standing 10 mm tall
-    is not: that fuses the support to the sculpt. So the disc keeps its full
-    width wherever there is room, and gives up only as much as it must.
+    So the part that would touch is cut away, ``xy_clearance`` short of the
+    model, and the rest of the disc keeps its full width. It used to give up
+    width all the way round instead, and a shaft that came down right beside the
+    model gave up everything it had: it stood on the bare end of itself, which
+    is the support that most needs a base with the least of one.
+
+    Overlap between feet is still fine and deliberate. They are all printed flat
+    on glass, and neighbouring feet are supposed to merge into a raft.
+
+    ``rings`` is the whole support, bottom to top; ``foot_top`` is where its foot
+    has come in to the width of what stands on it, and ``disc_top`` where the
+    disc under that stops.
     """
-    want = float(want)
-    floor = params.shaft_lower_diameter * 0.5
-    if total_h <= _EPS or want <= floor:
-        return want
+    foot = rings[rings[:, 2] <= foot_top + _EPS]
+    if len(foot) < 2 or len(foot) == len(rings):
+        return mesh_rings(rings, params.ring_sections)
+    z0, want = float(foot[0, 2]), float(foot[:, 3].max())
+    if want <= foot[-1, 3] + _EPS:
+        return mesh_rings(rings, params.ring_sections)
 
-    # Every layer the base actually occupies, not just the one it stands on.
-    top = field.layer_of(shaft.land_z + total_h)
-    room = min(
-        field.room(shaft.xy_at(field.heights[i]), i)
-        for i in range(field.layer_of(shaft.land_z), max(top, 0) + 1)
-    )
-    return float(np.clip(room, floor, want))
+    _, angles = foot_corners(params.ring_sections)
+    whole = _room_round(axis, z0, foot_top, field, angles, want)
+    if whole is None:
+        return mesh_rings(rings, params.ring_sections)
+    # The disc is lower than the cone standing on it, so it may go on under
+    # something the cone has to stop for. Not touching it from below either.
+    disc = _room_round(axis, z0, min(disc_top + params.xy_clearance, foot_top), field, angles, want)
+    if disc is None:
+        disc = np.full(len(angles), want)
+    # Never out past the disc, or the lip of it would be hanging in the air.
+    limits = np.where(foot[:, 2, None] <= disc_top + _EPS, disc, np.minimum(whole, disc))
+    return mesh_trimmed(rings, params.ring_sections, foot_top, limits)
+
+
+#: Rays cast for each corner of a foot. A corner answers for the ground out to
+#: its neighbours, and a bite can start between two of them.
+_RAYS = 3
+
+
+def _room_round(
+    axis: PathXY, z0: float, z1: float, field: AvoidanceField, angles: np.ndarray, want: float
+) -> np.ndarray | None:
+    """How far out from the axis each of ``angles`` is clear between two heights.
+
+    None where there is room for ``want`` the whole way round, which is most
+    feet, and costs one lookup a layer to find out.
+    """
+    tight = []
+    for i in range(int((z0 + _EPS) / field.pitch), int((z1 - _EPS) / field.pitch) + 1):
+        if i >= field.n_layers:
+            break
+        # A foot leans with the shaft it is under, so within one layer it is
+        # somewhere else at the top than at the bottom.
+        low, high = axis(max(field.heights[i], z0)), axis(min(field.heights[i] + field.pitch, z1))
+        tight += [(i, low)] if np.allclose(low, high) else [(i, low), (i, (low + high) / 2), (i, high)]
+    tight = [(i, xy) for i, xy in tight if field.room(xy, i) < want]
+    if not tight:
+        return None
+
+    n = len(angles)
+    wide = np.concatenate([angles, angles[:1] + 2.0 * np.pi])
+    wide = np.unwrap(wide)
+    fan = np.interp(np.arange(n * _RAYS) / _RAYS, np.arange(n + 1), wide)
+    way = np.column_stack([np.cos(fan), np.sin(fan)])
+    clear = np.full(len(fan), want)
+    for i, xy in tight:
+        # Step out by however much room there is until there is none.
+        t = np.zeros(len(fan))
+        last = np.zeros(len(fan))
+        live = np.ones(len(fan), dtype=bool)
+        for _ in range(64):
+            at = xy + way[live] * t[live, None]
+            room = field.room_at(at, i)
+            hit = np.flatnonzero(live)
+            stopped = room <= 1e-3
+            last[hit[~stopped]] = t[hit[~stopped]]
+            t[hit[~stopped]] += np.maximum(room[~stopped], want * 0.01)
+            done = stopped | (t[hit] >= clear[hit])
+            last[hit[~stopped & done]] = want
+            live[hit[done]] = False
+            if not live.any():
+                break
+        clear = np.minimum(clear, last)
+
+    # Each corner takes the least of the rays either side of it, so the straight
+    # edge to the next one stays clear as well...
+    near = [np.roll(clear, s) for s in range(-_RAYS, _RAYS + 1)]
+    corner = np.min(near, axis=0)[::_RAYS]
+    # ...and a corner left sticking out by itself between two bites goes.
+    least = np.minimum(np.minimum(np.roll(corner, 1), np.roll(corner, -1)), corner)
+    return np.maximum(np.maximum(np.roll(least, 1), np.roll(least, -1)), least)
 
 
 def _rings_at_every_bend(profile, axis: PathXY):
@@ -1634,17 +1728,22 @@ def _shaft_meshes(
         budget = max(0.0, shaft.top_z - z0 - params.layer_height)
         foot_h = min(params.foot_height, budget)
         cone_h = min(params.join_cone_height, max(0.0, budget - foot_h))
-        total_h = foot_h + cone_h
-        disc_r = _foot_radius(shaft, total_h, field, params, params.foot_diameter * 0.5)
-        cone_r = _foot_radius(shaft, total_h, field, params, params.join_cone_diameter * 0.5)
-        profile = list(foot_profile(z0, foot_h, disc_r, r_low, cone_h, cone_r * 2.0))
+        profile = list(foot_profile(
+            z0, foot_h, params.foot_diameter * 0.5, r_low, cone_h, params.join_cone_diameter
+        ))
+        disc_top = z0 + foot_h
+    foot_top = float(profile[-1][0])
 
     if shaft.top_z > profile[-1][0] + _EPS:
         profile.append((float(shaft.top_z), r_up))
 
     axis = PathXY(np.vstack([[*shaft.base_xy, z0], shaft.path]))
     profile = _rings_at_every_bend(profile, axis)
-    out.append(mesh_rings(rings_on_axis(axis, profile), params.ring_sections))
+    rings = rings_on_axis(axis, profile)
+    if shaft.on_model:
+        out.append(mesh_rings(rings, params.ring_sections))
+    else:
+        out.append(mesh_standing(rings, axis, disc_top, foot_top, field, params))
 
     for arm in shaft.arms:
         out.append(

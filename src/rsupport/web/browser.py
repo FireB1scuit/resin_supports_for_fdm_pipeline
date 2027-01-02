@@ -39,7 +39,19 @@ _OVERHANG = re.compile(r"^/api/overhang/([^/]+)$")
 _STAGE = re.compile(r"^/api/(orient|rotate|points|supports)/([^/]+)$")
 _WORKSPACE_MODEL = re.compile(r"^/api/workspace/([^/]+)/model$")
 _WORKSPACE_ACTIVE = re.compile(r"^/api/workspace/([^/]+)/active$")
+_WORKSPACE_CUT = re.compile(r"^/api/workspace/([^/]+)/(cut|uncut)/([^/]+)$")
+_WORKSPACE_FIT = re.compile(r"^/api/workspace/([^/]+)/fittest$")
+_EDIT = re.compile(r"^/api/(section|rig|pose|unpose)/([^/]+)$")
 _WORKSPACE_GET = re.compile(r"^/api/workspace/([^/]+)$")
+
+
+def _patch(body: dict) -> dict:
+    """The parameter half of a request, as every stage takes it."""
+    return {
+        "preset": body.get("preset"),
+        "nozzle": body.get("nozzle"),
+        "overrides": body.get("overrides") or {},
+    }
 
 
 class Response:
@@ -95,14 +107,22 @@ class Router:
         self,
         method: str,
         path: str,
-        body: dict[str, Any] | None = None,
+        body: dict[str, Any] | str | None = None,
         data: bytes | None = None,
         filename: str | None = None,
     ) -> Response:
-        """Dispatch one request. Never raises for an expected failure."""
+        """Dispatch one request. Never raises for an expected failure.
+
+        `body` is JSON text from the worker, or a dict from Python.
+        """
         method = method.upper()
         split = urlsplit(path)
         query = parse_qs(split.query)
+        if isinstance(body, str):
+            try:
+                body = json.loads(body)
+            except ValueError:
+                return Response(400, {"detail": "the request was not valid JSON"})
         try:
             return self._dispatch(method, split.path, body or {}, data, filename, query)
         except StageError as exc:
@@ -144,6 +164,33 @@ class Router:
             core.set_active(workspace, str(body.get("sid", "")))
             return Response(200, core.workspace_payload(workspace, self.store))
 
+        if m := _WORKSPACE_CUT.match(path):
+            if method != "POST":
+                return Response(405, {"detail": f"{method} not allowed on {path}"})
+            workspace = self.workspaces.get(m.group(1))
+            if m.group(2) == "uncut":
+                return Response(200, core.undo_cut(workspace, self.store, m.group(3)))
+            return Response(200, core.run_cut(
+                workspace, self.store, m.group(3), centre=body.get("centre"),
+                normal=body.get("normal"), how=body.get("how"), **_patch(body),
+            ))
+
+        if m := _WORKSPACE_FIT.match(path):
+            if method != "POST":
+                return Response(405, {"detail": f"{method} not allowed on {path}"})
+            workspace = self.workspaces.get(m.group(1))
+            return Response(200, core.run_fit_test(
+                workspace, self.store, how=body.get("how"), sid=body.get("sid"), **_patch(body)
+            ))
+
+        if m := _EDIT.match(path):
+            what, session = m.group(1), self.store.get(m.group(2))
+            if what == "rig" and method == "GET":
+                return Response(200, body=core.rig_bytes(session))
+            if method != "POST":
+                return Response(405, {"detail": f"{method} not allowed on {path}"})
+            return Response(200, self._edit(what, session, body))
+
         if m := _WORKSPACE_GET.match(path):
             if method != "GET":
                 return Response(405, {"detail": f"{method} not allowed on {path}"})
@@ -182,14 +229,29 @@ class Router:
         return Response(404, {"detail": f"no route for {method} {path}"})
 
     @staticmethod
+    def _edit(what: str, session, body: dict) -> dict:
+        if what == "section":
+            return core.find_section(
+                session, point=body.get("point"), centre=body.get("centre"),
+                normal=body.get("normal"), how=body.get("how"), **_patch(body),
+            )
+        if what == "rig":
+            soft = body.get("soft")
+            return core.run_rig(
+                session, point=body.get("point"), soft=None if soft is None else float(soft),
+                flip=bool(body.get("flip", False)), **_patch(body),
+            )
+        if what == "pose":
+            return core.run_pose(
+                session, **{k: float(body.get(k, 0.0)) for k in ("lift", "swing", "twist", "stretch")}
+            )
+        return core.undo_pose(session)
+
+    @staticmethod
     def _stage(name: str, session, body: dict) -> dict:
         """Run one pipeline stage, splitting a request body the way the
         fastapi models do — the param patch from the stage's own arguments."""
-        patch = {
-            "preset": body.get("preset"),
-            "nozzle": body.get("nozzle"),
-            "overrides": body.get("overrides") or {},
-        }
+        patch = _patch(body)
         if name == "orient":
             return core.run_orient(
                 session, pick=int(body.get("pick", 0)), skip=bool(body.get("skip", False)), **patch

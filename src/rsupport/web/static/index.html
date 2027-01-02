@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>resin supports for FDM</title>
+<link rel="icon" href="./toolbox/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0f1b36">
+<link rel="stylesheet" href="./toolbox/theme.css">
 <style>
   /* What decides the colours here.
 
@@ -23,31 +26,37 @@
      every CAD and slicer user already reads without being told, and it is
      affordable because the rings are a transient overlay that exists only while
      the rotate tool is on. Do not "fix" it back, and do not extend it. */
-  @font-face {
-    font-family: Archivo; src: url("./archivo.woff2") format("woff2");
-    font-weight: 400 700; font-stretch: 88% 112%; font-display: swap;
-  }
+  /* Everything that is not one of those hues is Fire's Toolbox
+     (toolbox/theme.css): its dark blue room, its type, its keys. That is what
+     makes this look like its neighbours, so the names below point at the
+     kit's variables and never repeat its hex values. The toolbox has only a
+     dark version, so this has only a dark version. The hues above do not come
+     from the kit: they keep the meaning they have here, which is also the
+     kit's own rule ("a tool's own signal colours win"). */
   :root {
-    color-scheme: light;
-    --desk: #cfd4d1;          /* the scene behind the mat */
-    --sheet: #f5f7f6;         /* panel and cards */
-    --well: #e4e9e6;          /* number boxes, selects */
-    --rule: #c8d0cc;
-    --rule-2: #8d9994;        /* hover borders, slider track */
-    --ink: #17201d;
-    --ink-2: #51605a;
-    --go: #1d5a4c;            /* the plate's green, as a button */
-    --go-ink: #ffffff;
-    --focus: #1668c7;
-    --ok: #1d6b4a;
-    --warn: #855400;
-    --err: #c0261c;
-    --shade: 0 1px 2px rgba(18,32,27,.16), 0 6px 18px rgba(18,32,27,.12);
+    color-scheme: dark;
+    --desk: var(--tb-night);  /* behind the busy veil; the canvas shows --tb-stage */
+    --sheet: var(--tb-panel); /* bars, panel, cards */
+    --well: var(--tb-raise);  /* number boxes, selects, buttons */
+    --well-2: var(--tb-raise-2);
+    --rule: var(--tb-line);
+    --rule-2: var(--tb-line-2); /* hover borders, slider track */
+    --ink: var(--tb-text);
+    --ink-2: var(--tb-dim);
+    --title: var(--tb-cream);
+    --chosen: var(--tb-glow); /* a picked tab or option */
+    --go: #8fd0b6;            /* the plate's green, as a button */
+    --go-ink: #10231c;
+    --focus: var(--tb-focus);
+    --ok: var(--tb-ok);
+    --warn: var(--tb-warn);
+    --err: var(--tb-bad);
+    --shade: 0 1px 2px rgba(0,0,0,.3), 0 8px 22px rgba(0,0,0,.28);
 
-    --mat: #1f5548;
-    --mat-line: #34705f;
-    --mat-line-2: #5d9a86;
-    --mat-ink: #a9d3c1;
+    --mat: #1a463c;
+    --mat-line: #2b5f51;
+    --mat-line-2: #4c8573;
+    --mat-ink: #8dbba8;
 
     /* Mirrored from MAT in app.js, so the layer buttons and the geometry cannot
        drift apart without somebody noticing. */
@@ -59,28 +68,6 @@
     --c-gizmo-x: #ff0000;
     --c-gizmo-y: #00d43f;
     --c-gizmo-z: #3b7bff;
-    --tape: #f2c200;
-  }
-  :root[data-theme=dark] {
-    color-scheme: dark;
-    --desk: #272d2b;
-    --sheet: #323937;
-    --well: #232927;
-    --rule: #4a5450;
-    --rule-2: #7c8a84;
-    --ink: #eef3f1;
-    --ink-2: #b0bdb7;
-    --go: #8fd0b6;
-    --go-ink: #10231c;
-    --focus: #8fc4ff;
-    --ok: #86d9ae;
-    --warn: #efc25e;
-    --err: #ff8f87;
-    --shade: 0 1px 2px rgba(0,0,0,.3), 0 8px 22px rgba(0,0,0,.28);
-    --mat: #1a463c;
-    --mat-line: #2b5f51;
-    --mat-line-2: #4c8573;
-    --mat-ink: #8dbba8;
   }
 
   * { box-sizing: border-box; min-width: 0; }
@@ -88,46 +75,43 @@
   html, body { height: 100%; margin: 0; }
   body {
     background: var(--desk); color: var(--ink);
-    font: 400 13px/1.45 Archivo, "Segoe UI", system-ui, sans-serif;
-    display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 356px;
+    font: 400 var(--tb-size)/1.4 var(--tb-font);
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) 372px;
     overflow: hidden;
   }
+  html body { display: grid; }
+  toolbox-banner { grid-column: 1 / -1; }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 
+  /* Buttons are keys, as everywhere in the toolbox: raised blue on darker
+     blue, no outline, a thick lower edge that goes down when pressed. */
   button, select {
-    font: inherit; color: var(--ink); background: var(--sheet);
-    border: 1px solid var(--rule); border-radius: 6px; padding: 6px 10px; cursor: pointer;
+    font: inherit; font-weight: 500; color: var(--ink); background: var(--well);
+    border: 1px solid transparent; border-radius: var(--tb-radius); padding: 6px 10px; cursor: pointer;
+    box-shadow: var(--tb-key);
   }
   button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
-  button:hover:not(:disabled), select:hover { border-color: var(--rule-2); }
+  button:hover:not(:disabled), select:hover { background: var(--well-2); }
+  button:active:not(:disabled) { box-shadow: none; transform: translateY(1px); }
+  #generate.stale, .shaping .btns .go { box-shadow: inset 0 -3px 0 rgba(0,0,0,.28); }
   button:disabled { opacity: .45; cursor: default; }
   button svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor;
                stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  button.plain { background: none; border-color: transparent; color: var(--ink-2); padding: 4px 7px; }
+  button.plain { background: none; border-color: transparent; color: var(--ink-2); padding: 4px 7px; box-shadow: none; }
   button.plain:hover:not(:disabled) { color: var(--ink); background: var(--well); border-color: transparent; }
 
   /* ------------------------------------------------------------- top bar */
 
   #top {
     grid-column: 1 / -1; display: flex; align-items: center; gap: 14px;
-    height: 44px; padding: 0 10px 0 16px; z-index: 30;
+    height: var(--tb-bar); padding: 0 12px; z-index: 30;
     background: var(--sheet); border-bottom: 1px solid var(--rule);
   }
-  #top h1 { margin: 0; font-size: 15px; font-weight: 650; font-stretch: 108%; white-space: nowrap; }
+  #top toolbox-button { color: var(--ink); }
+  #top .tb-title { color: var(--title); }
 
-  /* The one place allowed to shout. It is not part of the tool, it is a strip
-     of tape stuck across the front of it, and hazard tape is a sign nobody has
-     to be taught. The stripes stop short of the sentence so it can be read. */
-  #devbar {
-    display: flex; align-items: center; height: 24px; margin-inline: auto;
-    background: var(--tape); color: #14120a; font-size: 12px; font-weight: 600;
-  }
-  #devbar::before, #devbar::after {
-    content: ""; flex: none; align-self: stretch; width: 44px;
-    background: repeating-linear-gradient(-45deg, #14120a 0 7px, var(--tape) 7px 14px);
-  }
-  #devbar .tape { padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #devbar .short { display: none; }
+  /* the title on the left, the help button on the right */
+  #helpbtn { margin-left: auto; }
 
   .bubble, #help {
     background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px; box-shadow: var(--shade);
@@ -135,7 +119,8 @@
 
   /* --------------------------------------------------------------- stage */
 
-  #stage { position: relative; overflow: hidden; }
+  /* The canvas is transparent, so the 3D view stands in the toolbox's stage light. */
+  #stage { position: relative; overflow: hidden; background: var(--tb-stage); }
   #canvas { display: block; width: 100%; height: 100%; }
 
   /* Everything floating on the canvas is one of two strips. Both let clicks
@@ -152,22 +137,36 @@
 
   .card { background: var(--sheet); border-radius: 8px; box-shadow: var(--shade); }
   .set { display: flex; padding: 3px; gap: 2px; }
-  .set button { flex: none; background: none; border-color: transparent; padding: 5px 9px; color: var(--ink-2); white-space: nowrap; }
+  .set button { flex: none; background: none; border-color: transparent; padding: 5px 9px; color: var(--ink-2); white-space: nowrap; box-shadow: none; }
   .set button:hover:not(:disabled) { background: var(--well); border-color: transparent; color: var(--ink); }
-  .set button.on { color: var(--ink); background: var(--well); box-shadow: inset 0 0 0 1px var(--rule-2); }
+  .set button.on { color: var(--title); background: var(--chosen); box-shadow: inset 0 0 0 1px var(--rule-2); }
 
   #modelsSection { width: 236px; padding: 4px; }
   #modelChips { display: grid; gap: 2px; max-height: 38vh; overflow-y: auto; }
   .mrow { display: flex; align-items: center; border-radius: 6px; }
-  .mrow.on { background: var(--well); box-shadow: inset 0 0 0 1px var(--rule-2); }
+  .mrow.on { background: var(--chosen); box-shadow: inset 0 0 0 1px var(--rule-2); }
   .mrow .pick {
-    flex: 1; display: block; text-align: left; background: none; border: 0; padding: 6px 4px 6px 9px;
+    flex: 1; display: block; text-align: left; background: none; border: 0; padding: 6px 4px 6px 9px; box-shadow: none;
   }
   .mrow b, .mrow small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mrow b { font-weight: 550; }
-  .mrow small { font-size: 12px; color: var(--ink-2); font-feature-settings: "tnum"; }
+  .mrow b { font-weight: 500; }
+  .mrow small { font-size: 13.5px; color: var(--ink-2); font-feature-settings: "tnum"; }
   .mrow .rm { padding: 5px; margin-right: 3px; }
   #addmodel { width: 100%; margin-top: 2px; justify-content: flex-start; padding: 6px 9px; }
+
+  #leftcol { display: flex; flex-direction: column; gap: 8px; flex: none; pointer-events: none; }
+  #leftcol > * { pointer-events: auto; }
+  /* The joints picked in Pose. Laid out like the model list above it, because
+     it is the same kind of thing: a list of what there is, one of them chosen. */
+  #posePoints { width: 236px; padding: 4px; }
+  .pphead { display: flex; align-items: center; gap: 2px; padding: 4px 3px 4px 9px; }
+  .pphead h2 { flex: 1; margin: 0; font-size: 14px; font-weight: 600; }
+  .pphead button { padding: 4px 6px; }
+  #pplist { display: grid; gap: 2px; max-height: 30vh; overflow-y: auto; }
+  #pplist .ppname { width: 100%; font: inherit; font-weight: 500; color: var(--ink); background: var(--well);
+                    border: 1px solid var(--rule-2); border-radius: 4px; padding: 0 4px; }
+  #ppempty { margin: 0; padding: 2px 9px 6px; color: var(--ink-2); font-size: 14px; }
+  #ppaim { width: 100%; margin-top: 2px; justify-content: flex-start; padding: 6px 9px; }
 
   /* The layer buttons carry the colour of what they show, which makes them the
      legend as well: there is no separate key to cover the model with. */
@@ -187,9 +186,46 @@
     position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
     border: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap;
   }
+  /* The cut and pose tools. Their dials are laid out like the panel's, because
+     they are the same kind of thing to put a hand on. */
+  .shaping { width: 272px; padding: 11px 13px 0; max-height: calc(100vh - 200px); overflow-y: auto; }
+  .shaping h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  .shaping .say { margin: 2px 0 8px; color: var(--ink-2); font-size: 14px; }
+  .shaping .row { grid-template-columns: 62px minmax(0, 1fr) 66px; min-height: 30px; }
+  .shaping .row.wide { grid-template-columns: minmax(0, 1fr) auto; }
+  .shaping .row label { cursor: default; }
+  .shaping .seg { margin-bottom: 6px; }
+  /* Pinned: in a short window the dials scroll and the button they are for does not. */
+  .shaping .btns {
+    display: flex; gap: 7px; margin-top: 2px; padding: 8px 0 13px;
+    position: sticky; bottom: 0; background: var(--sheet);
+  }
+  .shaping .btns button { flex: 1 1 auto; padding-inline: 8px; white-space: nowrap; }
+  .shaping .go { background: var(--well-2); color: var(--title); font-weight: 600; }
+
+  /* A choice of two, both always in sight. */
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 2px; border-radius: 7px; background: var(--tb-night); }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label { padding: 4px 8px; border-radius: 5px; text-align: center; color: var(--ink-2); cursor: pointer; }
+  .seg label:hover { color: var(--ink); }
+  .seg input:checked + label { background: var(--chosen); color: var(--title); font-weight: 600; box-shadow: 0 0 0 1px var(--rule-2); }
+  .seg input:focus-visible + label { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  #samples > summary { padding: 6px 9px 6px 32px; color: var(--ink-2); cursor: pointer; list-style: none; border-radius: 6px; }
+  #samples > summary::-webkit-details-marker { display: none; }
+  #samples > summary:hover { color: var(--ink); background: var(--well); }
+  .samples { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .samples button { display: block; padding: 7px 10px; text-align: left; }
+  .samples b, .samples small { display: block; }
+  .samples b { font-weight: 500; }
+  .samples small { font-size: 13.5px; color: var(--ink-2); }
+  #samples .samples { grid-template-columns: 1fr; gap: 0; }
+  #samples .samples button { border-color: transparent; padding: 5px 9px; background: none; box-shadow: none; }
+  #samples .samples button:hover { background: var(--well); border-color: transparent; }
+
   #hint { flex-basis: 100%; pointer-events: none; }
   #hint span {
-    display: inline-block; padding: 4px 9px; border-radius: 6px; font-size: 12.5px;
+    display: inline-block; padding: 4px 9px; border-radius: 6px; font-size: 14px;
     background: color-mix(in srgb, var(--sheet) 88%, transparent); color: var(--ink);
   }
   .sp { flex: 1; }
@@ -199,12 +235,16 @@
     padding: 16px; cursor: pointer;
   }
   #drop.hide { display: none; }
-  #drop .inner { width: min(400px, 100%); padding: 26px 28px 24px; }
-  #drop h2 { margin: 0 0 6px; font-size: 26px; line-height: 1.1; font-weight: 650; font-stretch: 108%; }
-  #drop p { margin: 0; color: var(--ink-2); font-size: 14px; }
-  #drop .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 14px; }
-  #drop .btns button { padding: 9px 14px; font-size: 14px; }
-  #drop .fine { font-size: 12.5px; }
+  #drop .inner { width: min(430px, 100%); padding: 26px 28px 24px; }
+  /* the one big moment on the page, so it gets the toolbox's display face */
+  #drop h2 { margin: 0 0 10px; font: 400 25px/1.15 var(--tb-display); color: var(--title); }
+  #drop p { margin: 0; color: var(--ink-2); font-size: 15px; }
+  #drop .btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 12px; }
+  #drop .btns button { padding: 9px 14px 11px; font-size: 15px; font-weight: 600; }
+  #drop .fine { font-size: 14px; }
+  #drop .samples { margin: 7px 0 14px; }
+  #drop .credit { margin-top: 6px; }
+  #drop a { color: inherit; }
   #dropmsg { color: var(--err); margin-top: 10px; }
   #dropmsg:empty { display: none; }
   #drop.over::before {
@@ -236,6 +276,8 @@
 
   #presetrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
   select { background: var(--well); }
+  #stylerow { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; margin-top: 10px; }
+  body:not([data-style=tree]) .tree-only, body[data-style=tree] .resin-only { display: none !important; }
 
   /* The settings are the drawing. Its tabs run down the page in the order the
      parts do, contact to plate, and the leader joins the picked one to the
@@ -256,15 +298,15 @@
   #drawing .leader-end { fill: var(--ink); }
   #drawing .dim text {
     fill: var(--ink); stroke: var(--sheet); stroke-width: 3.5px; paint-order: stroke; stroke-linejoin: round;
-    font-size: 12px; font-weight: 600; font-feature-settings: "tnum";
+    font-size: 13.5px; font-weight: 600; font-feature-settings: "tnum";
   }
   #parts { display: grid; grid-auto-rows: minmax(0, 1fr); }
   #parts button {
     justify-content: flex-start; padding: 0 8px; border-color: transparent; background: none; white-space: nowrap;
-    color: var(--ink-2); border-radius: 0 6px 6px 0;
+    color: var(--ink-2); border-radius: 0 6px 6px 0; box-shadow: none;
   }
   #parts button:hover { color: var(--ink); background: var(--well); }
-  #parts button[aria-selected=true] { color: var(--ink); background: var(--well); font-weight: 600; }
+  #parts button[aria-selected=true] { color: var(--title); background: var(--chosen); font-weight: 600; }
 
   /* A part whose dials no longer match the preset says so, because the preset
      select goes on naming the preset either way. */
@@ -273,7 +315,7 @@
   .drift.on { opacity: 1; }
 
   .part { padding-top: 14px; }
-  .part h2 { margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+  .part h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 
   .row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 70px 22px; align-items: center;
          gap: 8px; min-height: 32px; }
@@ -316,7 +358,7 @@
   }
   #gizmoPanel .num input { width: 34px; }
   .num input::-webkit-outer-spin-button, .num input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-  .num i { flex: none; font-style: normal; font-size: 12px; color: var(--ink-2); }
+  .num i { flex: none; font-style: normal; font-size: 13.5px; color: var(--ink-2); }
 
   /* A dial explains itself out over the canvas rather than over the panel: you
      have to be able to see the thing you are touching while you read about it. */
@@ -346,19 +388,19 @@
                  animation: slide 1.05s ease-in-out infinite; }
   @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
 
-  #stats { padding: 9px 0 10px; color: var(--ink-2); font-size: 12.5px; }
+  #stats { padding: 9px 0 10px; color: var(--ink-2); font-size: 14px; }
   #stats b { color: var(--ink); font-weight: 600; font-feature-settings: "tnum"; }
   #stats .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 1px 14px; }
   #stats .grid span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #stats .bad { display: flex; align-items: center; gap: 7px; margin-top: 5px; color: var(--err); }
   #stats .bad b { color: inherit; }
-  #stats .bad button { margin-left: auto; padding: 2px 8px; font-size: 12px; }
+  #stats .bad button { margin-left: auto; padding: 2px 8px; font-size: 13.5px; }
   #stats .all { display: block; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--rule); }
 
   #actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-  #generate, #download, #dlmore > summary { height: 42px; font-size: 14px; }
+  #generate, #download, #dlmore > summary { height: 42px; font-size: 15px; }
   #genwrap { position: relative; }
-  #generate { width: 100%; padding-inline: 8px; white-space: nowrap; background: var(--sheet); border-color: var(--rule-2); font-weight: 600; }
+  #generate { width: 100%; padding-inline: 8px; white-space: nowrap; font-weight: 600; }
   /* Solid while the supports on screen no longer answer to the dials. */
   #generate.stale { background: var(--go); border-color: var(--go); color: var(--go-ink); }
   #generate.stale:hover:not(:disabled) { filter: brightness(1.12); }
@@ -371,13 +413,14 @@
   #genwrap:hover #gentip, #genwrap:focus-within #gentip { opacity: 1; visibility: visible; }
 
   #dl { display: flex; position: relative; }
-  #download { border-radius: 6px 0 0 6px; border-color: var(--rule-2); }
+  #download { border-radius: var(--tb-radius) 0 0 var(--tb-radius); }
   #dlmore > summary {
     display: grid; place-items: center; width: 32px; list-style: none; cursor: pointer;
-    border: 1px solid var(--rule-2); border-left: 0; border-radius: 0 6px 6px 0;
+    background: var(--well); box-shadow: var(--tb-key);
+    border-left: 1px solid var(--tb-night); border-radius: 0 var(--tb-radius) var(--tb-radius) 0;
   }
   #dlmore > summary::-webkit-details-marker { display: none; }
-  #dlmore > summary:hover, #dlmore[open] > summary { background: var(--well); }
+  #dlmore > summary:hover, #dlmore[open] > summary { background: var(--well-2); }
   #dlmore > summary svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
   #dlmore .bubble { position: absolute; right: 0; bottom: calc(100% + 7px); width: 264px; padding: 7px 12px; z-index: 9; }
   #dlmore .row { grid-template-columns: minmax(0, 1fr) auto; }
@@ -385,13 +428,13 @@
   #logbox { margin: 8px -16px -12px; border-top: 1px solid var(--rule); }
   #logbox > summary {
     display: flex; align-items: center; gap: 8px; padding: 6px 16px; cursor: pointer;
-    list-style: none; font-size: 12px; color: var(--ink-2);
+    list-style: none; font-size: 13.5px; color: var(--ink-2);
   }
   #logbox > summary::-webkit-details-marker { display: none; }
   #logbox > summary::after { content: "Log"; margin-left: auto; text-decoration: underline; text-underline-offset: 2px; }
   #logbox[open] > summary::after { content: "Hide"; }
   #logtail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #log { max-height: 150px; overflow-y: auto; padding: 0 16px 9px; font-size: 12px; color: var(--ink-2); }
+  #log { max-height: 150px; overflow-y: auto; padding: 0 16px 9px; font-size: 13.5px; color: var(--ink-2); }
   #log div { white-space: pre-wrap; }
   .e { color: var(--err) !important; }
   .w { color: var(--warn) !important; }
@@ -401,9 +444,9 @@
 
   dialog { color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 10px;
            box-shadow: var(--shade); width: min(620px, calc(100vw - 24px)); padding: 20px 24px 22px; }
-  dialog::backdrop { background: rgba(10,20,16,.45); }
-  dialog h2 { margin: 0 0 12px; font-size: 19px; font-weight: 650; font-stretch: 108%; }
-  dialog h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+  dialog::backdrop { background: rgba(4,10,23,.6); }
+  dialog h2 { margin: 0 0 12px; font-size: 19px; font-weight: 600; }
+  dialog h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
   dialog .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; }
   dialog dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 0; align-items: baseline; }
   dialog dd { margin: 0; color: var(--ink-2); }
@@ -420,46 +463,41 @@
   }
   @media (max-width: 1180px) {
     #layers button { padding: 5px 7px; }
-    #devbar::before, #devbar::after { width: 22px; }
   }
   @media (max-width: 1000px) {
-    body { grid-template-columns: minmax(0, 1fr) 330px; }
+    body { grid-template-columns: minmax(0, 1fr) 345px; }
     #download svg { display: none; }
     .row { grid-template-columns: 82px minmax(0, 1fr) 66px 20px; gap: 6px; }
-    #devbar .long { display: none; }
-    #devbar .short { display: inline; }
-    #modelsSection { width: 190px; }
+    #modelsSection, #posePoints { width: 190px; }
     .set .t { display: none; }
     #topbar { flex-wrap: wrap; }
   }
   @media (max-width: 720px) {
-    body { grid-template: auto minmax(220px, 42%) minmax(0, 1fr) / minmax(0, 1fr); }
+    body { grid-template: auto auto minmax(220px, 42%) minmax(0, 1fr) / minmax(0, 1fr); }
     aside { border-left: 0; border-top: 1px solid var(--rule); }
     #top { gap: 8px; padding-left: 12px; }
-    #top h1 { font-size: 14px; }
-    #devbar::before, #devbar::after { width: 12px; }
-    #devbar .tape { padding: 0 7px; }
+    #top h1 { font-size: 15px; }
     .strip { left: 8px; right: 8px; }
     #topbar { top: 8px; }
     #botbar { bottom: 8px; }
-    #modelsSection { width: 150px; }
-    #modelChips { max-height: 92px; }
+    #modelsSection, #posePoints { width: 150px; }
+    #modelChips, #pplist { max-height: 92px; }
     .mrow small { display: none; }
     #layers { overflow-x: auto; max-width: 100%; }
     #hint { display: none; }
+    /* A tool docks along the bottom and has the canvas to itself, or it would
+       cover the limb it is asking to be shown. */
+    .shaping { position: absolute; left: 0; right: 0; bottom: 0; width: auto; max-height: 48%; }
+    #stage:has(.shaping:not([hidden])) #topbar { bottom: 8px; }
+    #stage:has(.shaping:not([hidden])) :is(#botbar, #modelsSection) { display: none; }
     #drop .inner { padding: 18px 18px 16px; }
     #drop h2 { font-size: 21px; }
     .row { grid-template-columns: 104px minmax(0, 1fr) 72px 22px; min-height: 36px; }
     dialog .cols { grid-template-columns: 1fr; }
   }
-  /* No room beside the title, so the tape goes along the bottom of the bar. */
   @media (max-width: 560px) {
-    #top { flex-wrap: wrap; height: auto; padding-top: 5px; gap: 5px 8px; }
-    #top h1 { flex: 1; }
-    #devbar { order: 9; flex: 0 0 calc(100% + 22px); margin: 0 -10px 0 -12px; justify-content: space-between; height: 21px; }
-    #devbar .short { display: none; }
-    #devbar .long { display: inline; }
-    #devbar { font-size: 11.5px; }
+    #top h1 { flex: 1; font-size: 14px; }
+    #top h1 toolbox-logo { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
@@ -469,14 +507,10 @@
 </head>
 <body class="empty">
 
+<toolbox-banner current="supports"></toolbox-banner>
 <header id="top">
-  <h1>resin supports for FDM</h1>
-  <div id="devbar">
-    <span class="tape"><span class="long">This website is still in development and is constantly changing</span><span class="short">Still in development</span></span>
-  </div>
-  <button type="button" class="plain" id="theme" title="Switch between light and dark" aria-label="Switch between light and dark">
-    <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 2.2a5.8 5.8 0 0 1 0 11.6z" fill="currentColor"/></svg>
-  </button>
+  <toolbox-button current="supports"></toolbox-button>
+  <h1 class="tb-title"><toolbox-logo tool="supports"></toolbox-logo>resin supports for FDM</h1>
   <button type="button" class="plain" id="helpbtn" title="Controls, colours and shortcuts (?)">Help</button>
 </header>
 
@@ -484,11 +518,39 @@
   <canvas id="canvas"></canvas>
 
   <div id="topbar" class="strip">
+    <!-- The left-hand column: the models, and under them, while Pose is the
+         tool, the joints picked on the selected one — see posepoints.js. -->
+    <div id="leftcol">
     <div id="modelsSection" class="card">
       <div id="modelChips"></div>
       <button type="button" id="addmodel" class="plain" title="Load another model next to this one, or drop a file on the page">
         <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>Add a model
       </button>
+      <details id="samples">
+        <summary>Samples</summary>
+        <div class="samples">
+          <button type="button" data-sample="benchy.3mf"><b>3DBenchy</b><small>The little boat</small></button>
+          <button type="button" data-sample="robot.stl"><b>Robot</b><small>Chunky, 65 mm tall</small></button>
+          <button type="button" data-sample="figure.stl"><b>Jointed figure</b><small>Made for Cut and Pose</small></button>
+          <button type="button" data-sample="synthetic_mini.stl"><b>Test miniature</b><small>A bit of everything</small></button>
+        </div>
+      </details>
+    </div>
+
+    <section id="posePoints" class="card" aria-label="Pose points" hidden>
+      <div class="pphead">
+        <h2>Pose points</h2>
+        <button type="button" id="ppprev" class="plain" title="The joint before ([)" aria-label="Previous pose point">
+          <svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
+        <button type="button" id="ppnext" class="plain" title="The joint after (])" aria-label="Next pose point">
+          <svg viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></button>
+      </div>
+      <div id="pplist" role="listbox" aria-label="Kept joints"></div>
+      <p id="ppempty" class="say">Every joint you click is kept here, to come back to.</p>
+      <button type="button" id="ppaim" class="plain" title="Turn the view on the selected point, from where you are">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.6"/><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/></svg>Centre the view on it
+      </button>
+    </section>
     </div>
 
     <!-- Tools, not dials: each puts a handle on the selected model in the
@@ -500,7 +562,13 @@
       <button type="button" data-toggle="movemode" title="Slide the selected model across the plate (M)">
         <svg viewBox="0 0 16 16"><path d="M8 1.8v12.4M1.8 8h12.4M6.2 3.6 8 1.8l1.8 1.8M6.2 12.4 8 14.2l1.8-1.8M3.6 6.2 1.8 8l1.8 1.8M12.4 6.2 14.2 8l-1.8 1.8"/></svg>Move
       </button>
-      <button type="button" id="undo" disabled title="Undo the last contact point you added or deleted (Ctrl+Z)">
+      <button type="button" data-toggle="cutmode" title="Cut the selected model in two, with a pin, dowel or magnets to join it (C)">
+        <svg viewBox="0 0 16 16"><circle cx="4" cy="12.2" r="1.9"/><circle cx="12" cy="12.2" r="1.9"/><path d="M5.1 10.6 11.6 2M10.9 10.6 4.4 2"/></svg>Cut
+      </button>
+      <button type="button" data-toggle="posemode" title="Bend, twist or stretch an arm, a leg or a neck (P)">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="3.2" r="1.6"/><path d="M2.4 3.6 6 6.8h4l3.6 3M8 6.8v3.4M8 10.2l-2.6 4M8 10.2l2.6 4"/></svg>Pose
+      </button>
+      <button type="button" id="undo" disabled title="Nothing to undo">
         <svg viewBox="0 0 16 16"><path d="M5.6 3 2.4 6.2l3.2 3.2M2.4 6.2h7a4 4 0 0 1 0 8H6.6"/></svg>Undo
       </button>
     </div>
@@ -515,6 +583,80 @@
       <button id="asloaded" class="plain" type="button" disabled title="Go back to the way the file has it">File&rsquo;s pose</button>
     </div>
     <span class="sp"></span>
+    <!-- The two tools that change the model itself. See shaping.js. -->
+    <section id="cutPanel" class="card shaping" aria-label="Cut" hidden>
+      <h2>Cut</h2>
+      <p class="say" id="cutsay" role="status"></p>
+      <div id="cutwhere" hidden>
+        <div class="seg" role="radiogroup" aria-label="Cut surface"><input type="radio" name="cutshape" id="cutflat" checked><label for="cutflat">Flat</label><input type="radio" name="cutshape" id="cutorganic"><label for="cutorganic">Organic</label></div>
+        <div id="cutwaverow" hidden>
+        <div class="row"><label for="cutwave" title="How far the cut swells either way. A wavy face hides the seam and only goes together one way round">Wave</label>
+          <input type="range" id="cutwave" min="0" max="5" step="0.1">
+          <span class="num"><input type="number" id="cutwave_v" aria-label="Wave value"><i>mm</i></span></div>
+        </div>
+        <div class="row"><label for="cutslide" title="Move the cut along the limb">Slide</label>
+          <input type="range" id="cutslide" min="-10" max="10" step="0.1">
+          <span class="num"><input type="number" id="cutslide_v" aria-label="Slide value"><i>mm</i></span></div>
+        <div class="row"><label for="cuttilt">Tilt</label>
+          <input type="range" id="cuttilt" min="-80" max="80" step="1">
+          <span class="num"><input type="number" id="cuttilt_v" aria-label="Tilt value"><i>&deg;</i></span></div>
+        <div class="row"><label for="cutturn">Turn</label>
+          <input type="range" id="cutturn" min="-80" max="80" step="1">
+          <span class="num"><input type="number" id="cutturn_v" aria-label="Turn value"><i>&deg;</i></span></div>
+        <div class="row wide"><label for="cuthere" title="Untick to cut everything the plane passes through">Only this limb</label><input type="checkbox" id="cuthere" checked></div>
+      </div>
+      <div class="row wide"><label for="cutjoint">Join with</label>
+        <select id="cutjoint">
+          <option value="pin">Pin</option><option value="dowel">Loose dowel</option>
+          <option value="magnet">Magnets</option><option value="none">Nothing</option>
+        </select></div>
+      <div id="cutsizes" hidden>
+        <div class="row"><label for="cutdia">Width &oslash;</label>
+          <input type="range" id="cutdia" min="0.5" max="20" step="0.1">
+          <span class="num"><input type="number" id="cutdia_v" aria-label="Width &oslash; value"><i>mm</i></span></div>
+        <div class="row"><label for="cutdepth" title="How far the pin, dowel or magnet goes in">Depth</label>
+          <input type="range" id="cutdepth" min="0.3" max="30" step="0.1">
+          <span class="num"><input type="number" id="cutdepth_v" aria-label="Depth value"><i>mm</i></span></div>
+        <div class="row"><label for="cutcount">How many</label>
+          <input type="range" id="cutcount" min="1" max="6" step="1" value="1">
+          <span class="num"><input type="number" id="cutcount_v" aria-label="How many value"></span></div>
+        <div class="row"><label for="cutgap" title="Air left round a pin or magnet. Print a fit test to find the gap your printer needs">Gap</label>
+          <input type="range" id="cutgap" min="0" max="0.6" step="0.01">
+          <span class="num"><input type="number" id="cutgap_v" aria-label="Gap value"><i>mm</i></span></div>
+        <div class="row wide"><label for="cutkeyed" title="Gives the pin a flat side">Stop it turning</label><input type="checkbox" id="cutkeyed"></div>
+      </div>
+      <div class="btns">
+        <button type="button" id="cutgo" class="go" disabled>Cut</button>
+        <button type="button" id="cutfit" title="Adds a small block with six holes, each a little looser than the last">Add a fit test</button>
+      </div>
+    </section>
+
+    <section id="posePanel" class="card shaping" aria-label="Pose" hidden>
+      <h2>Pose</h2>
+      <p class="say" id="posesay" role="status"></p>
+      <div id="posebody" hidden>
+        <div class="row"><label for="poseraise">Raise</label>
+          <input type="range" id="poseraise" min="-120" max="120" step="1">
+          <span class="num"><input type="number" id="poseraise_v" aria-label="Raise value"><i>&deg;</i></span></div>
+        <div class="row"><label for="poseswing">Swing</label>
+          <input type="range" id="poseswing" min="-120" max="120" step="1">
+          <span class="num"><input type="number" id="poseswing_v" aria-label="Swing value"><i>&deg;</i></span></div>
+        <div class="row"><label for="posetwist">Twist</label>
+          <input type="range" id="posetwist" min="-180" max="180" step="1">
+          <span class="num"><input type="number" id="posetwist_v" aria-label="Twist value"><i>&deg;</i></span></div>
+        <div class="row"><label for="posestretch">Stretch</label>
+          <input type="range" id="posestretch" min="-5" max="20" step="0.1">
+          <span class="num"><input type="number" id="posestretch_v" aria-label="Stretch value"><i>mm</i></span></div>
+        <div class="row"><label for="posesoft" title="The length of limb the bend is spread over. More is rounder, less is a sharper elbow">Softness</label>
+          <input type="range" id="posesoft" min="1" max="20" step="0.1">
+          <span class="num"><input type="number" id="posesoft_v" aria-label="Softness value"><i>mm</i></span></div>
+        <div class="btns">
+          <button type="button" id="posedone" class="go">Done</button>
+          <button type="button" id="posereset" title="Put this joint back">Straighten</button>
+          <button type="button" id="poseflip" title="Hold the light side still and move the rest instead">Other side</button>
+        </div>
+      </div>
+    </section>
   </div>
 
   <div id="botbar" class="strip">
@@ -545,9 +687,16 @@
       <p>You get back the same model standing on thin, snap-off supports, sized for a filament printer.</p>
       <div class="btns">
         <button type="button" id="choose">Choose a file</button>
-        <button type="button" id="sample">Try the sample model</button>
+      </div>
+      <p class="fine">Or start with one of these:</p>
+      <div class="samples">
+          <button type="button" data-sample="benchy.3mf"><b>3DBenchy</b><small>The little boat</small></button>
+          <button type="button" data-sample="robot.stl"><b>Robot</b><small>Chunky, 65 mm tall</small></button>
+          <button type="button" data-sample="figure.stl"><b>Jointed figure</b><small>Made for Cut and Pose</small></button>
+          <button type="button" data-sample="synthetic_mini.stl"><b>Test miniature</b><small>A bit of everything</small></button>
       </div>
       <p class="fine">Opens STL, OBJ, PLY, 3MF and OFF. Pose it the way it should print; you can still turn it here.</p>
+      <p class="fine credit"><a href="https://3dbenchy.com" target="_blank" rel="noopener">3DBenchy</a> is by Creative Tools and in the public domain.</p>
       <p id="dropmsg" role="alert"></p>
     </div>
   </div>
@@ -563,14 +712,22 @@
       <button type="button" id="revert" class="plain" disabled title="Put every dial back to the preset">Revert</button>
     </div>
 
+    <div id="stylerow">
+      <span id="stylelabel">Supports</span>
+      <div class="seg" role="radiogroup" aria-labelledby="stylelabel">
+        <input type="radio" name="style" id="style-resin" checked><label for="style-resin" title="Many thin shafts tied to each other, like a resin print">Scaffold</label>
+        <input type="radio" name="style" id="style-tree"><label for="style-tree" title="Branches that join into trunks on the way down. The tips are the same">Trees</label>
+      </div>
+    </div>
+
     <div id="anatomy">
       <svg id="drawing" viewBox="0 0 214 232" aria-hidden="true"></svg>
       <div id="parts" role="tablist" aria-orientation="vertical" aria-label="Part of the support to adjust">
         <button type="button" role="tab" data-part="contacts" id="tab-contacts" aria-controls="part-contacts">Contacts<span class="drift"></span></button>
         <button type="button" role="tab" data-part="tips" id="tab-tips" aria-controls="part-tips">Tips<span class="drift"></span></button>
-        <button type="button" role="tab" data-part="arms" id="tab-arms" aria-controls="part-arms">Arms<span class="drift"></span></button>
-        <button type="button" role="tab" data-part="links" id="tab-links" aria-controls="part-links">Cross-links<span class="drift"></span></button>
-        <button type="button" role="tab" data-part="shafts" id="tab-shafts" aria-controls="part-shafts">Shafts<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="arms" id="tab-arms" aria-controls="part-arms"><span class="resin-only">Arms</span><span class="tree-only">Branches</span><span class="drift"></span></button>
+        <button type="button" role="tab" data-part="links" id="tab-links" aria-controls="part-links" class="resin-only">Cross-links<span class="drift"></span></button>
+        <button type="button" role="tab" data-part="shafts" id="tab-shafts" aria-controls="part-shafts"><span class="resin-only">Shafts</span><span class="tree-only">Trunks</span><span class="drift"></span></button>
         <button type="button" role="tab" data-part="cone" id="tab-cone" aria-controls="part-cone">Join cone<span class="drift"></span></button>
         <button type="button" role="tab" data-part="base" id="tab-base" aria-controls="part-base">Base<span class="drift"></span></button>
         <button type="button" role="tab" data-part="lift" id="tab-lift" aria-controls="part-lift">Lift<span class="drift"></span></button>
@@ -619,9 +776,10 @@
     </section>
 
     <section class="part" role="tabpanel" id="part-arms" aria-labelledby="tab-arms" hidden>
-      <h2>How tips reach a shaft</h2>
-      <div class="row" data-help="How hard the arms gather tips onto a shared shaft. 0 gives every
-           contact a shaft of its own; 1 reaches as far as the lean allows, so far fewer shafts
+      <h2 class="resin-only">How tips reach a shaft</h2>
+      <h2 class="tree-only">How branches come together</h2>
+      <div class="row" data-help="How far tips reach out to share what holds them. 0 gives every
+           contact a shaft or trunk of its own; 1 reaches as far as the lean allows, so far fewer
            stand on the plate.">
         <label for="parenting">Sharing</label>
         <input type="range" id="parenting" min="0" max="1" step=".05">
@@ -688,7 +846,14 @@
 
     <section class="part" role="tabpanel" id="part-shafts" aria-labelledby="tab-shafts" hidden>
       <h2>What carries the weight</h2>
-      <div class="row" data-help="Width of a vertical shaft at its foot. It tapers slightly on the
+      <div class="row tree-only" data-help="The widest a trunk may grow. A trunk thickens with every
+           branch that joins it and stops here; a branch that would push it past this keeps a trunk
+           of its own.">
+        <label for="trunk">Trunk &oslash;</label>
+        <input type="range" id="trunk" min="1" max="8" step=".05">
+        <span class="num"><input type="number" id="trunk_v" aria-label="Trunk diameter value"><i>mm</i></span>
+      </div>
+      <div class="row resin-only" data-help="Width of a vertical shaft at its foot. It tapers slightly on the
            way up and never thickens into a trunk &mdash; the model is carried on many thin shafts
            rather than a few fat ones.">
         <label for="shaft">Shaft &oslash;</label>
@@ -812,6 +977,9 @@
         <dt>Click a contact</dt><dd>delete it, with Contact points showing</dd>
         <dt>Rotate</dt><dd>drag a ring, or type the degrees</dd>
         <dt>Move</dt><dd>drag the selected model across the mat</dd>
+        <dt>Cut</dt><dd>click a limb, set the cut, press Cut. Each part becomes a model of its own</dd>
+        <dt>Pose</dt><dd>click a joint, then drag the light part</dd>
+        <dt>Pose points</dt><dd>every joint clicked is kept in the list on the left. Pick one to go back to it, drag its arrows to slide it, double-click its name to rename it</dd>
       </dl>
     </div>
     <div>
@@ -829,9 +997,10 @@
       <h3>Keys</h3>
       <dl>
         <dt><kbd>G</kbd></dt><dd>generate supports, or stop</dd>
-        <dt><kbd>R</kbd> <kbd>M</kbd></dt><dd>rotate, move</dd>
+        <dt><kbd>R</kbd> <kbd>M</kbd> <kbd>C</kbd> <kbd>P</kbd></dt><dd>rotate, move, cut, pose</dd>
         <dt><kbd>F</kbd></dt><dd>bring everything into view</dd>
-        <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>undo a contact point edit</dd>
+        <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>undo a contact point, a pose or a cut</dd>
+        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>in Pose, the joint before or after; <kbd>Del</kbd> forgets it</dd>
         <dt><kbd>Esc</kbd></dt><dd>put the tool away</dd>
       </dl>
     </div>
@@ -852,6 +1021,7 @@
 </script>
 <!-- Classic, so it runs before the deferred module that reads it. -->
 <script src="./config.js"></script>
+<script type="module" src="./toolbox/toolbox.js"></script>
 <script type="module" src="./app.js"></script>
 </body>
 </html>
