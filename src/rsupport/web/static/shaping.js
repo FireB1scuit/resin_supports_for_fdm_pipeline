@@ -15,6 +15,7 @@
 
 import * as THREE from 'three';
 import { readRig, mover, poseInto } from './pose.js';
+import { createPosePoints, frameOf } from './posepoints.js';
 
 const $ = (id) => document.getElementById(id);
 const REST = { lift: 0, swing: 0, twist: 0, stretch: 0 };
@@ -272,8 +273,8 @@ export function createShaping(app) {
   }
 
   function sayPose(text, cls) {
-    say('posesay', text ?? (joint ? 'Drag the light part, or use the sliders. Click another joint to go on to it.'
-      : 'Click a joint: a neck, a shoulder, a knee.'), cls);
+    say('posesay', text ?? (joint ? 'Drag the light part, or use the sliders. Slide the point with its arrows, or pick another joint here or in the list.'
+      : 'Click a joint: a neck, a shoulder, a knee. Every joint picked is kept in the list on the left.'), cls);
     $('posebody').hidden = !joint;
   }
 
@@ -289,7 +290,7 @@ export function createShaping(app) {
     const at = joint.mesh.geometry.attributes.position;
     poseInto(at.array, joint.rig, joint.info, pose);
     at.needsUpdate = true;
-    app.sceneChanged();
+    points.place();
   }
 
   /** Tell the server where the joint is. Quiet: nothing waits on it until
@@ -307,7 +308,7 @@ export function createShaping(app) {
     j.mesh.position.set(0, 0, r.shift[2]);
     if (joint === j) sayPose(r.warnings[0], r.warnings.length ? 'w' : '');
     app.paintUndo();
-    app.sceneChanged();
+    points.place();
   });
   function commit() {
     joint.saving = send().catch((err) => { log(`error: ${err.message}`, 'e'); sayPose(err.message, 'w'); });
@@ -343,10 +344,11 @@ export function createShaping(app) {
     joint.m.posing = null;
     joint = grab = null;
     app.applyVisibility();
+    points.paint();
   }
 
   /** Fetch a rig and take hold of it, for a new joint or the same one again. */
-  async function rigUp(m, ask) {
+  async function rigUp(m, ask, mark = joint?.mark) {
     const info = await postJSON(`/api/rig/${m.sid}`, { ...owed(m), ...ask });
     const rig = readRig(await (await app.api(`/api/rig/${m.sid}`)).arrayBuffer());
     const was = joint;
@@ -354,7 +356,7 @@ export function createShaping(app) {
     joint = {
       m, info, rig, mesh: showJoint(m, info, rig), flip: !!ask.flip,
       shift: was?.shift ?? [0, 0, 0], sent: was?.sent ?? false, cleared: was?.cleared ?? false,
-      last: was?.last, saving: null, lift: app.settingsFor(m).lift_height,
+      last: was?.last, saving: null, lift: app.settingsFor(m).lift_height, mark,
     };
     if (was?.sent) joint.mesh.position.set(0, 0, joint.shift[2]);
     const names = info.upright ? ['Forward', 'Sideways'] : ['Raise', 'Swing'];
@@ -364,19 +366,33 @@ export function createShaping(app) {
     setDial('posesoft', info.soft, (info.reach * .6).toFixed(1), (info.reach * 6).toFixed(1));
     showPose();
     sayPose();
+    points.paint();
     bend();
   }
 
-  async function pickJoint(m, point) {
+  /** Rig the joint at `point`, a click on the model, or at the kept point `id`.
+   *  A click close to a kept point is that point picked again. */
+  async function pickJoint(m, point, id = null) {
     const was = joint;
     await settle();
-    // It was clicked on the preview, and the model has been stood back on the
-    // plate since.
-    if (was?.sent && was.m === m) point = point.map((x, i) => x + was.shift[i]);
+    if (id != null) {
+      // Kept points have been carried along by `settle`, whatever it did.
+      const kept = points.find(m, id);
+      if (!kept) return;
+      point = kept.at;
+    } else {
+      // It was clicked on the preview, and the model has been stood back on the
+      // plate since.
+      if (was?.sent && was.m === m) point = point.map((x, i) => x + was.shift[i]);
+      const kept = points.near(m, point);
+      if (kept) ({ id, at: point } = kept);
+    }
     app.busy(true);
     try {
       Object.assign(pose, REST);
-      await rigUp(m, { point });
+      await rigUp(m, { point }, null);
+      joint.mark = points.keep(m, point, id).id;
+      points.paint();
     } catch (err) {
       sayPose(err.message, 'w');
     } finally {
@@ -394,10 +410,10 @@ export function createShaping(app) {
         // The other side of a joint that has moved: the bend stays, as the
         // model, one undo of its own. What moves next is what stood still, from
         // where it now is, so the dials start again at zero.
-        const m = joint.m;
+        const { m, mark } = joint;
         await settle();
         Object.assign(pose, REST);
-        await rigUp(m, ask);
+        await rigUp(m, ask, mark);
         return;
       }
       await rigUp(joint.m, ask);
@@ -424,6 +440,9 @@ export function createShaping(app) {
       // nothing to say, and saying it would cost the model its supports.
       if (Object.keys(pose).some((k) => pose[k] !== (j.last ?? REST)[k])) await send();
       if (j.sent) {
+        // The kept points go where the model went, before the mesh they were
+        // on is swapped for the new one.
+        points.posed(m, j, j.last ?? REST);
         await app.loadSTL(m, `/api/mesh/${m.sid}/model`, 'model');
         m.lift = j.lift;
         // It was centred on the plate again, which is the server's business
@@ -508,7 +527,18 @@ export function createShaping(app) {
     $('posePanel').hidden = mode !== 'pose';
     if (mode === 'cut') sayCut();
     if (mode === 'pose') sayPose();
+    points.paint();
   }
+
+  // ------------------------------------------------------------ pose points
+
+  const points = createPosePoints(app, {
+    on: () => mode === 'pose',
+    held: () => joint,
+    pose: () => pose,
+    moved: () => !!joint && !still(pose),
+    go: (m, id) => pickJoint(m, null, id),
+  });
 
   return {
     /** Take up a tool, or put both away with null. */
@@ -525,9 +555,14 @@ export function createShaping(app) {
     get moved() { return !!joint && !still(pose); },
     straighten,
 
-    /** A press on the canvas. True when it has hold of a limb. */
-    down(raycaster) { return mode === 'pose' && !!joint && startGrab(raycaster); },
+    /** A press on the canvas. True when it has hold of a limb, or of one of
+     *  the arrows on a pose point. */
+    down(raycaster) {
+      if (mode !== 'pose') return false;
+      return points.grab(raycaster) || (!!joint && startGrab(raycaster));
+    },
     drag(raycaster, camera) {
+      if (points.pull(raycaster)) return true;
       if (!grab) return false;
       grab.moved = true;
       dragTo(raycaster, camera);
@@ -535,11 +570,26 @@ export function createShaping(app) {
     },
     /** The press is over. True when it was a drag, so it is not also a click. */
     up() {
+      if (points.release()) return true;
       const moved = grab?.moved;
       grab = null;
       if (moved) commit();
       return !!moved;
     },
+
+    /** A click on a pose point's dot picks that point. True if it was one. */
+    pickPoint: (raycaster) => points.click(raycaster),
+    /** The cursor for what the pointer is over, or null. */
+    hover: (raycaster) => points.point(raycaster),
+    /** The pose points follow the selected model and the tool. */
+    paintPoints: () => points.paint(),
+    placePoints: () => points.place(),
+    stepPoint: (by) => { if (mode === 'pose' && !state.busy) points.step(by); },
+    forgetPoint: () => { if (mode === 'pose') points.forgetSelected(); },
+    /** Call with `frameOf` the old mesh after it is replaced by itself moved. */
+    frameOf: (m) => frameOf(m.modelMesh?.geometry),
+    reframe: (m, was) => points.reframe(m, was),
+    undone: (m, r) => points.undone(m, r),
 
     /** A click on `m`, at a spot in its own coordinates. */
     pick(m, point) {
@@ -547,6 +597,6 @@ export function createShaping(app) {
       if (mode === 'pose') return pickJoint(m, point.toArray());
     },
     hint: () => (mode === 'cut' ? (cut ? 'Drag to look round the cut' : 'Click the limb to cut')
-      : mode === 'pose' ? (joint ? 'Drag the light part to move it' : 'Click a joint to pose it') : null),
+      : mode === 'pose' ? (joint ? 'Drag the light part to move it, or an arrow to slide the point' : 'Click a joint to pose it') : null),
   };
 }

@@ -73,7 +73,8 @@ ASSET_LINKS: dict[str, tuple[str, ...]] = {
     "toolbox/theme.css": ("./fonts.css",),
     "app.js": ("./OrbitControls.js", "./STLLoader.js", "./transport.js", "./anatomy.js",
                "./shaping.js"),
-    "shaping.js": ("./pose.js",),
+    "shaping.js": ("./pose.js", "./posepoints.js"),
+    "posepoints.js": ("./pose.js",),
     "transport.js": ("./worker.js",),
     "worker.js": ("./rsupport_src.zip",),
 }

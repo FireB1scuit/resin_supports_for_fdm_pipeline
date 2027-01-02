@@ -212,3 +212,46 @@ def test_the_cut_settings_a_page_can_send_are_held_in_range():
         core.cut_params({"depth": "deep"}, core.presets.get())
     with pytest.raises(core.StageError):
         core.cut_params({"depth": float("nan")}, core.presets.get())
+
+
+def _rigid_from_one_triangle(before: np.ndarray, after: np.ndarray, face: int) -> np.ndarray:
+    """What `static/posepoints.js` does: read the move off one triangle."""
+
+    def basis(v):
+        o, a, b = v[face * 3 : face * 3 + 3]
+        x = (a - o) / np.linalg.norm(a - o)
+        z = np.cross(x, b - o)
+        z /= np.linalg.norm(z)
+        m = np.eye(4)
+        m[:3, :3] = np.column_stack([x, np.cross(z, x), z])
+        m[:3, 3] = o
+        return m
+
+    move = basis(after.astype(np.float64)) @ np.linalg.inv(basis(before.astype(np.float64)))
+    return before @ move[:3, :3].T + move[:3, 3]
+
+
+def test_a_turned_or_floated_model_keeps_its_triangles_in_order(ask):
+    """The pose points on the page follow the model through a turn, a new lift
+    and an undone pose by reading where one triangle went. That only holds if
+    the mesh served afterwards lists the same triangles in the same order."""
+    _, sid = start(ask)
+    before = vertices(ask, sid)
+    assert ask("POST", f"/api/rig/{sid}", {"point": forearm(ask, sid)})[0] == 200
+    assert ask("POST", f"/api/pose/{sid}", {"lift": 30})[0] == 200
+    posed = vertices(ask, sid)
+
+    assert ask("POST", f"/api/rotate/{sid}", {"rx": 20, "ry": 0, "rz": 35})[0] == 200
+    turned = vertices(ask, sid)
+    assert len(turned) == len(posed)
+    assert np.allclose(_rigid_from_one_triangle(posed, turned, 7), turned, atol=1e-3)
+
+    assert ask("POST", f"/api/points/{sid}", {"overrides": {"lift_height": 12}})[0] == 200
+    floated = vertices(ask, sid)
+    assert np.allclose(_rigid_from_one_triangle(turned, floated, 7), floated, atol=1e-3)
+
+    # Undoing the pose puts back the mesh from before it, turned and floated.
+    assert ask("POST", f"/api/unpose/{sid}")[0] == 200
+    back = vertices(ask, sid)
+    assert len(back) == len(before) != len(floated)
+    assert np.allclose(_rigid_from_one_triangle(before, back, 7), back, atol=1e-3)

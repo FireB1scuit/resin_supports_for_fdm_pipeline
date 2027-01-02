@@ -249,7 +249,7 @@ def test_the_viewer_sizes_itself_in_css_pixels(bundle):
 def test_every_element_the_script_asks_for_is_on_the_page(bundle):
     """`$()` throws on a missing id, but only once something reaches for it,
     which for a control nobody has pressed yet is in front of a user."""
-    app = "".join((bundle / n).read_text(encoding="utf-8") for n in ("app.js", "shaping.js"))
+    app = "".join((bundle / n).read_text(encoding="utf-8") for n in ("app.js", "shaping.js", "posepoints.js"))
     page = (bundle / "index.html").read_text(encoding="utf-8")
     asked = set(re.findall(r"\$\('([A-Za-z0-9_]+)'\)", app))
     there = set(re.findall(r'\bid="([^"]+)"', page))

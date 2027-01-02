@@ -373,6 +373,12 @@ If a push to `main` is ever attempted, stop and open a PR instead.
   - `static/pose.js` moves the limb while it is dragged and `posing.deform` moves it for
     real. They are the same sums twice and `tests/test_posing.py` runs both through node
     where there is one. Change one and the model jumps when it is let go of.
+  - **Pose points are the page's, not the server's.** Every joint picked is kept per
+    model in `static/posepoints.js` and follows the model by itself: through a pose with
+    the same `mover` sums as the preview, and through a turn, a new lift or an undone pose
+    by reading where one triangle went. That last trick needs the served mesh to keep its
+    triangles in order, which `tests/test_shaping.py` pins. If that test fails, the points
+    land in the wrong place after a rotation — fix the order, do not drop the test.
 - **A request reaches Python as JSON text in both front ends.** The worker used to convert it
   with `pyodide.toPy`, and Pyodide turns a `null` inside an object into its own `jsnull`,
   which is not None, so every setting the page left out was refused as a bad value. It
@@ -434,6 +440,7 @@ src/rsupport/
   web/static/     three.js viewer; transport.js picks which front end it talks to;
                   anatomy.js draws the support the settings hang off;
                   shaping.js is the Cut and Pose tools, pose.js the sums under Pose
+                  posepoints.js keeps the joints picked in Pose, to go back to
   web/static/samples/   the models the page offers. The bundle carries them, so keep
                   each under 4 MB. 3DBenchy is CC0; the others were made here
 scripts/build_web.py   assembles the static bundle

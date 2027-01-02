@@ -154,6 +154,20 @@
   .mrow .rm { padding: 5px; margin-right: 3px; }
   #addmodel { width: 100%; margin-top: 2px; justify-content: flex-start; padding: 6px 9px; }
 
+  #leftcol { display: flex; flex-direction: column; gap: 8px; flex: none; pointer-events: none; }
+  #leftcol > * { pointer-events: auto; }
+  /* The joints picked in Pose. Laid out like the model list above it, because
+     it is the same kind of thing: a list of what there is, one of them chosen. */
+  #posePoints { width: 236px; padding: 4px; }
+  .pphead { display: flex; align-items: center; gap: 2px; padding: 4px 3px 4px 9px; }
+  .pphead h2 { flex: 1; margin: 0; font-size: 14px; font-weight: 600; }
+  .pphead button { padding: 4px 6px; }
+  #pplist { display: grid; gap: 2px; max-height: 30vh; overflow-y: auto; }
+  #pplist .ppname { width: 100%; font: inherit; font-weight: 500; color: var(--ink); background: var(--well);
+                    border: 1px solid var(--rule-2); border-radius: 4px; padding: 0 4px; }
+  #ppempty { margin: 0; padding: 2px 9px 6px; color: var(--ink-2); font-size: 14px; }
+  #ppaim { width: 100%; margin-top: 2px; justify-content: flex-start; padding: 6px 9px; }
+
   /* The layer buttons carry the colour of what they show, which makes them the
      legend as well: there is no separate key to cover the model with. */
   .sw { flex: none; width: 11px; height: 11px; border-radius: 3px; background: var(--c, none); }
@@ -454,7 +468,7 @@
     body { grid-template-columns: minmax(0, 1fr) 345px; }
     #download svg { display: none; }
     .row { grid-template-columns: 82px minmax(0, 1fr) 66px 20px; gap: 6px; }
-    #modelsSection { width: 190px; }
+    #modelsSection, #posePoints { width: 190px; }
     .set .t { display: none; }
     #topbar { flex-wrap: wrap; }
   }
@@ -466,8 +480,8 @@
     .strip { left: 8px; right: 8px; }
     #topbar { top: 8px; }
     #botbar { bottom: 8px; }
-    #modelsSection { width: 150px; }
-    #modelChips { max-height: 92px; }
+    #modelsSection, #posePoints { width: 150px; }
+    #modelChips, #pplist { max-height: 92px; }
     .mrow small { display: none; }
     #layers { overflow-x: auto; max-width: 100%; }
     #hint { display: none; }
@@ -504,6 +518,9 @@
   <canvas id="canvas"></canvas>
 
   <div id="topbar" class="strip">
+    <!-- The left-hand column: the models, and under them, while Pose is the
+         tool, the joints picked on the selected one — see posepoints.js. -->
+    <div id="leftcol">
     <div id="modelsSection" class="card">
       <div id="modelChips"></div>
       <button type="button" id="addmodel" class="plain" title="Load another model next to this one, or drop a file on the page">
@@ -518,6 +535,22 @@
           <button type="button" data-sample="synthetic_mini.stl"><b>Test miniature</b><small>A bit of everything</small></button>
         </div>
       </details>
+    </div>
+
+    <section id="posePoints" class="card" aria-label="Pose points" hidden>
+      <div class="pphead">
+        <h2>Pose points</h2>
+        <button type="button" id="ppprev" class="plain" title="The joint before ([)" aria-label="Previous pose point">
+          <svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
+        <button type="button" id="ppnext" class="plain" title="The joint after (])" aria-label="Next pose point">
+          <svg viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg></button>
+      </div>
+      <div id="pplist" role="listbox" aria-label="Kept joints"></div>
+      <p id="ppempty" class="say">Every joint you click is kept here, to come back to.</p>
+      <button type="button" id="ppaim" class="plain" title="Turn the view on the selected point, from where you are">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.6"/><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/></svg>Centre the view on it
+      </button>
+    </section>
     </div>
 
     <!-- Tools, not dials: each puts a handle on the selected model in the
@@ -946,6 +979,7 @@
         <dt>Move</dt><dd>drag the selected model across the mat</dd>
         <dt>Cut</dt><dd>click a limb, set the cut, press Cut. Each part becomes a model of its own</dd>
         <dt>Pose</dt><dd>click a joint, then drag the light part</dd>
+        <dt>Pose points</dt><dd>every joint clicked is kept in the list on the left. Pick one to go back to it, drag its arrows to slide it, double-click its name to rename it</dd>
       </dl>
     </div>
     <div>
@@ -966,6 +1000,7 @@
         <dt><kbd>R</kbd> <kbd>M</kbd> <kbd>C</kbd> <kbd>P</kbd></dt><dd>rotate, move, cut, pose</dd>
         <dt><kbd>F</kbd></dt><dd>bring everything into view</dd>
         <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>undo a contact point, a pose or a cut</dd>
+        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>in Pose, the joint before or after; <kbd>Del</kbd> forgets it</dd>
         <dt><kbd>Esc</kbd></dt><dd>put the tool away</dd>
       </dl>
     </div>

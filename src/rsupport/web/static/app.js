@@ -602,6 +602,23 @@ function lookFrom(dir, atOnce = false) {
              aim0: controls.target.clone(), aim: center };
 }
 
+/** Turn the camera's attention to `at`, a point in world space, keeping the
+ *  distance and the angle it is looked at from. Only ever asked for by a
+ *  button — see the pose points' Centre. */
+function aimAt(at) {
+  const to = camera.position.clone().add(at.clone().sub(controls.target));
+  wake();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    flight = null;
+    controls.target.copy(at);
+    camera.position.copy(to);
+    controls.update();
+    return;
+  }
+  flight = { t0: performance.now(), from: camera.position.clone(), to,
+             aim0: controls.target.clone(), aim: at.clone() };
+}
+
 /** One step of a camera move. True while there is one. */
 function fly(now) {
   if (!flight) return false;
@@ -1228,6 +1245,8 @@ function refreshGizmo() {
   const m = active();
   if (gizmoMode === 'rotate' && m?.modelMesh) buildGizmo(m); else disposeGizmo();
   $('gizmoPanel').hidden = !(gizmoMode === 'rotate' && m);
+  // The pose points are the selected model's, and only there while posing.
+  shaping.paintPoints();
   paintHint();
 }
 
@@ -1651,7 +1670,9 @@ async function runRotate(m) {
   log('rotating the model …');
   const r = await postJSON(`/api/rotate/${m.sid}`, { rx, ry, rz, overrides: overrides() });
   m.rotation = { rx, ry, rz };
+  const was = shaping.frameOf(m);
   await loadSTL(m, `/api/mesh/${m.sid}/model`, 'model');
+  shaping.reframe(m, was);
   m.lift = +$('lift').value;
   // Deliberately no reframe. A pose is judged by eye against the view you set
   // up to judge it from, and the gesture that sets it is now a drag on a gizmo
@@ -1738,7 +1759,9 @@ async function runPoints(m, ov, run) {
  *  model needed or take one it did not. */
 async function refloat(m, ov, run) {
   if (m.lift === ov.lift_height && m.modelMesh && m.modelMesh.position.z === 0) return;
+  const was = shaping.frameOf(m);
   await loadSTL(m, `/api/mesh/${m.sid}/model`, 'model', run?.ac.signal);
+  shaping.reframe(m, was);
   m.lift = ov.lift_height;
 }
 
@@ -1868,6 +1891,7 @@ function previewLift() {
     // logic of its own — it just has to ride along, or it visibly separates
     // from the surface it is supposed to be painted on.
     if (m.overhangMesh) m.overhangMesh.position.z = m.modelMesh.position.z;
+    shaping.placePoints();
     sceneChanged();
   }
 }
@@ -2211,7 +2235,7 @@ addEventListener('resize', hideHelp);
 const shaping = createShaping({
   state, active, api, postJSON, log, busy, wake, sceneChanged, cssColor, settingsFor,
   loadSTL, clearBuild, markStale, applyVisibility, renderModelChips, paintUndo,
-  mirrorRange, showValue, breakUp, setBeside,
+  mirrorRange, showValue, breakUp, setBeside, aimAt,
 });
 
 // ------------------------------------------------------------- interaction
@@ -2264,6 +2288,7 @@ async function unpose(m) {
     await loadSTL(m, `/api/mesh/${m.sid}/model`, 'model');
     m.group.position.x -= r.shift[0];
     m.group.position.y -= r.shift[1];
+    shaping.undone(m, r);
     markStale('points');
     renderModelChips();
     log('undone — the joint is back where it was');
@@ -2509,6 +2534,12 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   // Same courtesy for a contact: it is a small target, and a click on one takes
   // it away. Only while they are showing, and never mid-orbit.
   const m = active();
+  if (gizmoMode === 'pose' && !e.buttons) {
+    setNdcFromEvent(e);
+    raycaster.setFromCamera(ndc, camera);
+    canvas.style.cursor = shaping.hover(raycaster) ?? 'crosshair';
+    return;
+  }
   if (show.points && m?.markers.length && !e.buttons && !gizmoMode) {
     setNdcFromEvent(e);
     raycaster.setFromCamera(ndc, camera);
@@ -2530,6 +2561,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   setNdcFromEvent(e);
   raycaster.setFromCamera(ndc, camera);
 
+  if (gizmoMode === 'pose' && shaping.pickPoint(raycaster)) { paintHint(); return; }
   if (gizmoMode === 'cut' || gizmoMode === 'pose') {
     // What is on screen, which while a joint is in hand is its preview.
     const seen = [...state.models.values()].map((x) => x.posing ?? x.modelMesh).filter(Boolean);
@@ -2917,13 +2949,17 @@ const KEYS = {
   m: () => setGizmoMode('move'),
   c: () => setGizmoMode('cut'),
   p: () => setGizmoMode('pose'),
+  // Pose points: step through them, or forget the selected one.
+  '[': () => shaping.stepPoint(-1),
+  ']': () => shaping.stepPoint(1),
+  delete: () => shaping.forgetPoint(),
   f: () => document.querySelector('[data-view="fit"]').click(),
   '?': () => $('helpbox').showModal(),
   escape: () => { if (gizmoMode) setGizmoMode(gizmoMode); },
 };
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || $('helpbox').open) return;
-  if (e.target.closest?.('select, input[type=number]')) return;
+  if (e.target.closest?.('select, input[type=number], input[type=text]')) return;
   const k = e.key.toLowerCase();
   if (!Object.hasOwn(KEYS, k) || (k !== '?' && !state.order.length)) return;
   e.preventDefault();
